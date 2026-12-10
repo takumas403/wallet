@@ -1,0 +1,2145 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>マイ会員証</title>
+
+    <!-- iPhone PWA（ホーム画面追加用）メタタグ -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" id="appleStatusBarStyle">
+    <meta name="apple-mobile-web-app-title" content="マイ会員証">
+    <meta name="theme-color" content="#F2F2F7" id="themeColorMeta">
+    <!-- iPhoneホーム画面用アイコン（index.htmlと同じフォルダに apple-touch-icon.png を配置） -->
+    <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" id="appleTouchIcon">
+    <link rel="icon" type="image/png" href="apple-touch-icon.png">
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- QRコード・バーコード生成ライブラリ -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"></script>
+    <!-- ハイブリッドバーコード解析ライブラリ（ZXing + Quagga2） -->
+    <script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@ericblade/quagga2@1.8.4/dist/quagga.min.js"></script>
+    <!-- Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        :root {
+            --safe-top: env(safe-area-inset-top, 0px);
+            --safe-bottom: env(safe-area-inset-bottom, 0px);
+        }
+        html, body {
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', sans-serif;
+            -webkit-tap-highlight-color: transparent;
+            -webkit-touch-callout: none;
+            overscroll-behavior-y: none;
+        }
+        .safe-top {
+            padding-top: calc(var(--safe-top) + 8px);
+        }
+        .safe-bottom {
+            padding-bottom: calc(var(--safe-bottom) + 8px);
+        }
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        /* iOSシートアニメーション */
+        .ios-sheet {
+            transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1);
+        }
+        .ios-sheet-hidden {
+            transform: translateY(100%);
+        }
+        .ios-sheet-visible {
+            transform: translateY(0%);
+        }
+        /* 編集モード揺れアニメーション */
+        @keyframes iosJiggle {
+            0% { transform: rotate(-1.1deg); }
+            50% { transform: rotate(1.1deg); }
+            100% { transform: rotate(-1.1deg); }
+        }
+        .jiggle-mode {
+            animation: iosJiggle 0.28s infinite ease-in-out;
+        }
+        .jiggle-mode:nth-child(even) {
+            animation-delay: -0.14s;
+        }
+    </style>
+</head>
+<body class="bg-[#F2F2F7] text-gray-900 select-none overflow-hidden flex flex-col transition-colors duration-300" id="appBody">
+
+    <!-- ナビゲーションヘッダー -->
+    <header id="navHeader" class="safe-top px-4 pb-2.5 bg-[#F2F2F7] shrink-0 z-20 transition-colors duration-300">
+        <!-- 上段バー -->
+        <div class="flex justify-between items-center mb-1.5 min-h-[32px]">
+            <div class="flex items-center gap-2">
+                <button id="btnDoneEditMode" onclick="exitEditMode()" class="hidden px-3.5 py-1.5 rounded-full bg-blue-600 text-white text-xs font-bold shadow-xs active:scale-95 transition">
+                    完了
+                </button>
+                <h1 id="appMainTitle" class="text-2xl font-bold tracking-tight text-gray-900 transition-colors">マイ会員証</h1>
+            </div>
+            <div class="flex items-center gap-2">
+                <button type="button" onclick="toggleViewMode()" id="headerViewModeBtn" class="w-9 h-9 rounded-full bg-gray-200/80 text-gray-700 flex items-center justify-center text-sm active:scale-90 transition" title="表示スタイル切替">
+                    <i class="fa-solid fa-list"></i>
+                </button>
+                <button type="button" onclick="openSettingsModal()" id="headerSettingsBtn" class="w-9 h-9 rounded-full bg-gray-200/80 text-gray-700 flex items-center justify-center text-sm active:scale-90 transition" title="設定">
+                    <i class="fa-solid fa-gear"></i>
+                </button>
+                <button type="button" onclick="openAddModal()" class="w-9 h-9 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-sm active:scale-90 transition" title="カードを追加">
+                    <i class="fa-solid fa-plus text-sm"></i>
+                </button>
+            </div>
+        </div>
+
+        <!-- 編集モード案内バナー -->
+        <div id="reorderBanner" class="hidden mb-2 bg-blue-500/15 border border-blue-500/30 rounded-xl px-3 py-1.5 text-xs text-blue-600 font-medium flex items-center justify-between">
+            <span><i class="fa-solid fa-arrows-left-right mr-1"></i>矢印で並び替え・★でDock・タップで編集</span>
+            <button type="button" onclick="exitEditMode()" class="font-bold underline ml-2 shrink-0">完了</button>
+        </div>
+
+        <!-- 検索バー -->
+        <div class="relative mb-2.5">
+            <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-2.5 text-gray-400 text-xs"></i>
+            <input type="search" id="searchInput" oninput="renderCards()" placeholder="カード名・お店で検索" class="w-full bg-gray-200/80 text-sm text-gray-900 placeholder-gray-500 rounded-xl pl-9 pr-3 py-2 focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-500 transition">
+        </div>
+
+        <!-- ページ（カテゴリ）切替セグメント -->
+        <div id="categorySegmentWrap" class="bg-gray-200/90 p-0.5 rounded-xl flex items-center gap-0.5 text-xs font-semibold overflow-x-auto no-scrollbar transition-colors">
+            <!-- JSで動的描画 -->
+        </div>
+    </header>
+
+    <!-- メイン：カード一覧スクロール領域 -->
+    <main id="cardsContainer" class="flex-1 overflow-y-auto no-scrollbar px-4 pt-2 pb-6">
+        <!-- JSで動的描画 -->
+    </main>
+
+    <!-- 下部お気に入りDock（最大5つ常時表示・コード拡大時も前面表示可能） -->
+    <footer id="dockContainer" class="safe-bottom px-3.5 pt-1.5 shrink-0 z-40 transition-all">
+        <div id="dockBar" class="bg-white/85 backdrop-blur-md border border-gray-200/80 rounded-[28px] p-2 shadow-lg flex items-center justify-around gap-1.5 transition-all">
+            <!-- JSで動的描画 -->
+        </div>
+    </footer>
+
+    <!-- ========================================== -->
+    <!-- シート1：バーコード/QR拡大表示（表裏切替対応） -->
+    <!-- ========================================== -->
+    <div id="codeModal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-30 hidden flex-col justify-end" onclick="if(event.target===this) closeCodeModal()">
+        <div id="codeSheet" class="bg-[#F2F2F7] rounded-t-[36px] h-[90%] pb-24 flex flex-col ios-sheet ios-sheet-hidden transition-colors">
+            <div class="px-6 pt-4 pb-2 flex justify-between items-center shrink-0">
+                <span class="inline-flex items-center gap-1.5 text-xs font-bold text-amber-600 bg-amber-100 px-3 py-1 rounded-full">
+                    <i class="fa-solid fa-sun"></i> レジ提示モード
+                </span>
+                <button type="button" onclick="closeCodeModal()" class="w-9 h-9 rounded-full bg-gray-200 text-gray-600 flex items-center justify-center font-bold text-sm active:scale-90 transition">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <div class="px-6 text-center mt-1 shrink-0">
+                <h3 id="modalCardName" class="text-xl font-bold text-gray-900">カード名</h3>
+                <!-- 表・裏切替タブ -->
+                <div id="modalSideSwitcher" class="hidden mt-2.5 inline-flex bg-gray-500/15 p-0.5 rounded-xl text-xs font-bold">
+                    <button type="button" id="btnSideFront" onclick="switchCodeSide('front')" class="px-4 py-1.5 rounded-[9px] bg-white text-gray-900 shadow-xs transition">
+                        表面（メイン）
+                    </button>
+                    <button type="button" id="btnSideBack" onclick="switchCodeSide('back')" class="px-4 py-1.5 rounded-[9px] text-gray-500 transition">
+                        裏面（サブ）
+                    </button>
+                </div>
+            </div>
+
+            <div class="px-5 my-auto py-2">
+                <div class="bg-white rounded-3xl p-5 shadow-2xl flex flex-col items-center justify-center border border-gray-100">
+                    <div id="barcodeDisplayArea" class="flex items-center justify-center min-h-[160px] w-full overflow-hidden">
+                        <!-- QR / バーコード描画 -->
+                    </div>
+                    <p id="modalCardNumber" class="mt-3 font-mono text-sm tracking-widest text-gray-700 font-semibold break-all text-center"></p>
+                    <div id="modalCardMemo" class="hidden mt-2.5 pt-2 border-t border-gray-100 w-full text-center text-xs text-gray-500"></div>
+                </div>
+                <p id="codeModalHintText" class="text-center text-xs text-gray-400 mt-3 leading-relaxed">
+                    レジのリーダーにかざしてください。<br>下のDockから続けて決済アプリへ切り替えられます。
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- シート2：新規追加・編集モーダル -->
+    <!-- ========================================== -->
+    <div id="addModal" class="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 hidden flex-col justify-end">
+        <div id="addSheet" class="bg-[#F2F2F7] rounded-t-[36px] h-[92%] flex flex-col ios-sheet ios-sheet-hidden transition-colors">
+            <div id="addSheetHeader" class="px-5 py-4 bg-white rounded-t-[36px] border-b border-gray-200 flex justify-between items-center shrink-0 transition-colors">
+                <button type="button" onclick="closeAddModal()" class="text-sm text-blue-600 font-medium px-1 py-1">キャンセル</button>
+                <span id="formModalTitle" class="text-base font-bold text-gray-900">カードの追加</span>
+                <button type="button" onclick="saveCardForm()" class="text-sm text-blue-600 font-bold px-1 py-1">保存</button>
+            </div>
+
+            <div class="flex-1 overflow-y-auto no-scrollbar p-4 space-y-5 pb-12">
+                <!-- 本物のスクリーンショット画像からQR/バーコード自動読み取り -->
+                <div>
+                    <div class="text-xs font-semibold text-gray-500 px-2 mb-1.5">スクリーンショットから自動読み取り</div>
+                    <div class="form-card-box bg-white rounded-2xl p-3.5 shadow-xs space-y-2 transition-colors">
+                        <label class="w-full py-2.5 px-3 rounded-xl bg-blue-500/15 active:bg-blue-500/25 text-blue-600 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition">
+                            <i class="fa-solid fa-image"></i> 写真（スクショ）を選んで解析（表面）
+                            <input type="file" id="screenshotScanInput" accept="image/*" onchange="scanBarcodeFromImage(event, 'front')" class="hidden">
+                        </label>
+                        <div id="scanFeedback" class="hidden text-xs font-medium flex items-center gap-1.5 px-1"></div>
+                    </div>
+                </div>
+
+                <!-- 基本情報 -->
+                <div>
+                    <div class="text-xs font-semibold text-gray-500 px-2 mb-1.5">基本情報</div>
+                    <div class="form-card-box bg-white rounded-2xl divide-y divide-gray-200/50 shadow-xs overflow-hidden transition-colors">
+                        <div class="p-3.5">
+                            <input type="text" id="newCardName" placeholder="カード名（例：〇〇ポイント）" class="form-input w-full text-sm bg-transparent text-gray-900 focus:outline-none">
+                        </div>
+
+                        <!-- 登録ページ -->
+                        <div class="p-3.5 flex items-center justify-between gap-2">
+                            <span class="form-label text-sm text-gray-700 shrink-0">登録ページ</span>
+                            <div id="formCategorySelector" class="bg-gray-500/15 p-0.5 rounded-xl flex items-center gap-0.5 text-xs font-semibold overflow-x-auto no-scrollbar max-w-[230px]"></div>
+                        </div>
+
+                        <!-- アイコン設定 -->
+                        <div class="p-3.5 space-y-3">
+                            <div class="flex items-center justify-between">
+                                <span class="form-label text-sm text-gray-700">アイコン設定</span>
+                                <div class="flex items-center gap-1.5">
+                                    <button type="button" onclick="toggleAppStoreSearch()" class="px-2.5 py-1.5 rounded-xl bg-indigo-500/15 active:bg-indigo-500/25 text-indigo-500 text-xs font-bold flex items-center gap-1 transition">
+                                        <i class="fa-brands fa-app-store-ios"></i> Store検索
+                                    </button>
+                                    <label class="cursor-pointer px-2.5 py-1.5 rounded-xl bg-blue-500/15 active:bg-blue-500/25 text-blue-500 text-xs font-bold flex items-center gap-1 transition">
+                                        <i class="fa-solid fa-camera"></i> 画像選択
+                                        <input type="file" id="iconImageInput" accept="image/*" onchange="handleIconImageUpload(event)" class="hidden">
+                                    </label>
+                                </div>
+                            </div>
+
+                            <!-- App Store公式アイコン検索 -->
+                            <div id="appStoreSearchBox" class="hidden p-2.5 rounded-xl bg-gray-500/10 space-y-2">
+                                <div class="flex gap-1.5">
+                                    <input type="text" id="appStoreQuery" onkeydown="if(event.key==='Enter'){event.preventDefault(); searchAppStoreIcons();}" placeholder="アプリ名（例: マツキヨ, ファミペイ, 楽天）" class="form-input flex-1 text-xs bg-white/90 text-gray-900 rounded-lg px-2.5 py-2 border border-gray-300/60 focus:outline-none">
+                                    <button type="button" onclick="searchAppStoreIcons()" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold shrink-0 active:scale-95 transition">
+                                        検索
+                                    </button>
+                                </div>
+                                <div id="appStoreResults" class="flex gap-2.5 overflow-x-auto no-scrollbar py-1 min-h-[58px] items-center">
+                                    <span class="text-[11px] text-gray-400 px-1">アプリ名を入力して検索すると公式アイコン候補が表示されます</span>
+                                </div>
+                            </div>
+
+                            <!-- プレビュー＆プリセットアイコン -->
+                            <div class="flex items-center gap-3">
+                                <div id="iconPreviewBox" style="background-color: #1565C0;" class="w-12 h-12 rounded-2xl text-white flex items-center justify-center text-xl shrink-0 overflow-hidden shadow-xs">
+                                    <i class="fa-solid fa-barcode"></i>
+                                </div>
+                                <div class="flex-1 flex gap-1.5 overflow-x-auto no-scrollbar py-1">
+                                    <button type="button" onclick="selectPresetIcon('fa-barcode')" class="w-9 h-9 rounded-xl bg-gray-500/15 flex items-center justify-center text-sm shrink-0"><i class="fa-solid fa-barcode"></i></button>
+                                    <button type="button" onclick="selectPresetIcon('fa-qrcode')" class="w-9 h-9 rounded-xl bg-gray-500/15 flex items-center justify-center text-sm shrink-0"><i class="fa-solid fa-qrcode"></i></button>
+                                    <button type="button" onclick="selectPresetIcon('fa-wallet')" class="w-9 h-9 rounded-xl bg-gray-500/15 flex items-center justify-center text-sm shrink-0"><i class="fa-solid fa-wallet"></i></button>
+                                    <button type="button" onclick="selectPresetIcon('fa-store')" class="w-9 h-9 rounded-xl bg-gray-500/15 flex items-center justify-center text-sm shrink-0"><i class="fa-solid fa-store"></i></button>
+                                    <button type="button" onclick="selectPresetIcon('fa-prescription-bottle-medical')" class="w-9 h-9 rounded-xl bg-gray-500/15 flex items-center justify-center text-sm shrink-0"><i class="fa-solid fa-prescription-bottle-medical"></i></button>
+                                    <button type="button" onclick="selectPresetIcon('fa-cart-shopping')" class="w-9 h-9 rounded-xl bg-gray-500/15 flex items-center justify-center text-sm shrink-0"><i class="fa-solid fa-cart-shopping"></i></button>
+                                    <button type="button" onclick="selectPresetIcon('fa-bag-shopping')" class="w-9 h-9 rounded-xl bg-gray-500/15 flex items-center justify-center text-sm shrink-0"><i class="fa-solid fa-bag-shopping"></i></button>
+                                    <button type="button" onclick="selectPresetIcon('fa-mug-hot')" class="w-9 h-9 rounded-xl bg-gray-500/15 flex items-center justify-center text-sm shrink-0"><i class="fa-solid fa-mug-hot"></i></button>
+                                    <button type="button" onclick="selectPresetIcon('fa-train')" class="w-9 h-9 rounded-xl bg-gray-500/15 flex items-center justify-center text-sm shrink-0"><i class="fa-solid fa-train"></i></button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- カラー選択 -->
+                        <div class="p-3.5 flex items-center justify-between">
+                            <span class="form-label text-sm text-gray-700">カードカラー</span>
+                            <div class="flex gap-2" id="colorPicker">
+                                <button type="button" data-color="#D32F2F" onclick="selectColor('#D32F2F')" class="w-6 h-6 rounded-full bg-[#D32F2F] ring-2 ring-offset-2 ring-transparent"></button>
+                                <button type="button" data-color="#1565C0" onclick="selectColor('#1565C0')" class="w-6 h-6 rounded-full bg-[#1565C0] ring-2 ring-offset-2 ring-blue-500"></button>
+                                <button type="button" data-color="#2E7D32" onclick="selectColor('#2E7D32')" class="w-6 h-6 rounded-full bg-[#2E7D32] ring-2 ring-offset-2 ring-transparent"></button>
+                                <button type="button" data-color="#F57C00" onclick="selectColor('#F57C00')" class="w-6 h-6 rounded-full bg-[#F57C00] ring-2 ring-offset-2 ring-transparent"></button>
+                                <button type="button" data-color="#7B1FA2" onclick="selectColor('#7B1FA2')" class="w-6 h-6 rounded-full bg-[#7B1FA2] ring-2 ring-offset-2 ring-transparent"></button>
+                                <button type="button" data-color="#1A1A1A" onclick="selectColor('#1A1A1A')" class="w-6 h-6 rounded-full bg-[#1A1A1A] ring-2 ring-offset-2 ring-transparent"></button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- コード種類・起動設定 -->
+                <div>
+                    <div class="text-xs font-semibold text-gray-500 px-2 mb-1.5">コードの種類・起動設定</div>
+                    <div class="form-card-box bg-white rounded-2xl divide-y divide-gray-200/50 shadow-xs overflow-hidden transition-colors">
+                        <div class="p-3.5 flex items-center justify-between">
+                            <div>
+                                <div class="form-label text-sm text-gray-900 font-medium">外部アプリを起動する（動的コード）</div>
+                                <div class="text-[11px] text-gray-500">ONにするとタップ時に公式アプリへ移動</div>
+                            </div>
+                            <input type="checkbox" id="newCardDynamic" onchange="toggleDynamicFields()" class="w-5 h-5 accent-blue-600 rounded">
+                        </div>
+
+                        <!-- 静的コード欄 -->
+                        <div id="staticCodeFields" class="divide-y divide-gray-200/50">
+                            <div class="p-3.5 flex items-center justify-between">
+                                <span class="form-label text-sm text-gray-700">表面（メイン）形式</span>
+                                <select id="newCardType" class="text-sm text-blue-500 font-medium bg-transparent focus:outline-none">
+                                    <option value="barcode">バーコード</option>
+                                    <option value="qr">QRコード</option>
+                                </select>
+                            </div>
+                            <div class="p-3.5 flex items-center justify-between" id="barcodeFormatRow">
+                                <span class="form-label text-xs text-gray-500">バーコード規格（自動判別）</span>
+                                <select id="newCardBarcodeFormat" class="text-xs text-blue-500 font-mono bg-transparent focus:outline-none">
+                                    <option value="CODE128">CODE128（標準）</option>
+                                    <option value="EAN13">JAN / EAN-13（13桁）</option>
+                                    <option value="CODABAR">NW-7 / Codabar</option>
+                                    <option value="CODE39">CODE39</option>
+                                    <option value="ITF">ITF</option>
+                                </select>
+                            </div>
+                            <div class="p-3.5">
+                                <input type="text" id="newCardValue" placeholder="表面のコード番号・URLを入力" class="form-input w-full text-sm font-mono bg-transparent text-gray-900 focus:outline-none">
+                            </div>
+
+                            <!-- 2枚目コード（表・裏） -->
+                            <div class="p-3.5 flex items-center justify-between">
+                                <div>
+                                    <div class="form-label text-sm text-gray-900 font-medium">2枚目コードを追加（表・裏）</div>
+                                    <div class="text-[11px] text-gray-500">会員バーコード＋クーポンQR等を1枚に集約</div>
+                                </div>
+                                <input type="checkbox" id="newCardHasSubCode" onchange="toggleSubCodeFields()" class="w-5 h-5 accent-blue-600 rounded">
+                            </div>
+                            <div id="subCodeInputWrap" class="hidden bg-gray-500/5 divide-y divide-gray-200/50">
+                                <div class="p-3">
+                                    <label class="w-full py-2 px-3 rounded-xl bg-blue-500/15 text-blue-600 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer">
+                                        <i class="fa-solid fa-image"></i> スクショから解析（裏面）
+                                        <input type="file" id="screenshotScanInputBack" accept="image/*" onchange="scanBarcodeFromImage(event, 'back')" class="hidden">
+                                    </label>
+                                    <div id="scanFeedbackBack" class="hidden mt-1.5 text-xs font-medium px-1"></div>
+                                </div>
+                                <div class="p-3.5 flex items-center justify-between">
+                                    <span class="form-label text-sm text-gray-700">裏面（サブ）形式</span>
+                                    <select id="newCardSubType" class="text-sm text-blue-500 font-medium bg-transparent focus:outline-none">
+                                        <option value="qr">QRコード</option>
+                                        <option value="barcode">バーコード</option>
+                                    </select>
+                                </div>
+                                <div class="p-3.5">
+                                    <input type="text" id="newCardSubValue" placeholder="裏面のコード番号・URLを入力" class="form-input w-full text-sm font-mono bg-transparent text-gray-900 focus:outline-none">
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 動的アプリURLスキーム欄 -->
+                        <div id="dynamicAppFields" class="hidden p-3.5 space-y-3">
+                            <div class="flex items-center gap-2">
+                                <input type="text" id="newCardScheme" placeholder="URLスキーム（例: paypay://）" class="form-input flex-1 text-sm font-mono bg-transparent text-gray-900 focus:outline-none">
+                                <button type="button" onclick="testExternalScheme()" class="px-3 py-1.5 rounded-xl bg-emerald-500/15 active:bg-emerald-500/25 text-emerald-600 text-xs font-bold shrink-0 flex items-center gap-1 transition">
+                                    <i class="fa-solid fa-play text-[10px]"></i> 起動テスト
+                                </button>
+                            </div>
+
+                            <!-- カテゴリ別 主要アプリ プリセット -->
+                            <div class="space-y-2">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-[11px] font-bold text-gray-500">主要アプリ プリセット</span>
+                                    <div class="flex gap-1 text-[10px] font-bold" id="presetCategoryTabs">
+                                        <button type="button" onclick="renderSchemePresets('point')" data-cat="point" class="px-2 py-0.5 rounded-md bg-blue-600 text-white">ポイント</button>
+                                        <button type="button" onclick="renderSchemePresets('conv')" data-cat="conv" class="px-2 py-0.5 rounded-md bg-gray-500/15 text-gray-500">コンビニ</button>
+                                        <button type="button" onclick="renderSchemePresets('store')" data-cat="store" class="px-2 py-0.5 rounded-md bg-gray-500/15 text-gray-500">店舗</button>
+                                        <button type="button" onclick="renderSchemePresets('pay')" data-cat="pay" class="px-2 py-0.5 rounded-md bg-gray-500/15 text-gray-500">決済</button>
+                                    </div>
+                                </div>
+                                <div id="schemePresetList" class="flex flex-wrap gap-1.5">
+                                    <!-- JSで動的描画 -->
+                                </div>
+                                <p class="text-[10px] text-gray-400 leading-snug">
+                                    ※「⚡SC」付きのアプリは公式URLスキーム非公開のため、iOSショートカット経由のURLが自動入力されます。
+                                </p>
+                            </div>
+
+                            <!-- iOSショートカット連携（自動生成） -->
+                            <div class="p-2.5 rounded-xl bg-blue-500/10 space-y-2">
+                                <div class="text-[11px] font-bold text-blue-600">
+                                    <i class="fa-solid fa-wand-magic-sparkles mr-1"></i>ショートカットから起動（全アプリ対応）
+                                </div>
+                                <div class="flex gap-1.5">
+                                    <input type="text" id="shortcutNameInput" placeholder="ショートカット名（例: セブン-イレブン）" class="form-input flex-1 text-xs bg-white/90 text-gray-900 rounded-lg px-2.5 py-1.5 border border-blue-200/70 focus:outline-none">
+                                    <button type="button" onclick="generateShortcutScheme()" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold shrink-0 active:scale-95 transition">
+                                        自動生成
+                                    </button>
+                                </div>
+                                <p class="text-[10px] text-gray-500 leading-relaxed">
+                                    iPhone標準の「ショートカット」アプリで「Appを開く」を作成し、その名前を入れると起動URLを自動生成します。
+                                </p>
+                            </div>
+                        </div>
+
+                        <!-- メモ欄 -->
+                        <div class="p-3.5">
+                            <input type="text" id="newCardMemo" placeholder="メモ（任意：特売日・クーポン条件など）" class="form-input w-full text-xs bg-transparent text-gray-900 focus:outline-none">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Dock固定 -->
+                <div>
+                    <div class="text-xs font-semibold text-gray-500 px-2 mb-1.5">表示オプション</div>
+                    <div class="form-card-box bg-white rounded-2xl shadow-xs overflow-hidden transition-colors">
+                        <div class="p-3.5 flex items-center justify-between">
+                            <div>
+                                <div class="form-label text-sm text-gray-900 font-medium">下部Dockに固定（お気に入り）</div>
+                                <div class="text-[11px] text-gray-500">どのページからも1タップ起動（最大5つ）</div>
+                            </div>
+                            <input type="checkbox" id="newCardInDock" class="w-5 h-5 accent-blue-600 rounded">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 削除ボタン（編集時のみ） -->
+                <div id="deleteCardSection" class="hidden pt-2">
+                    <button type="button" onclick="deleteEditingCard()" class="form-card-box w-full py-3.5 rounded-2xl bg-white text-red-500 font-bold text-sm shadow-xs active:bg-red-500/10 transition flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-trash-can"></i> この会員証を削除する
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- シート3：設定画面 -->
+    <!-- ========================================== -->
+    <div id="settingsModal" class="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 hidden flex-col justify-end">
+        <div id="settingsSheet" class="bg-[#F2F2F7] rounded-t-[36px] h-[88%] flex flex-col ios-sheet ios-sheet-hidden transition-colors">
+            <div id="settingsSheetHeader" class="px-5 py-4 bg-white rounded-t-[36px] border-b border-gray-200 flex justify-between items-center shrink-0 transition-colors">
+                <span class="w-10"></span>
+                <span id="settingsModalTitle" class="text-base font-bold text-gray-900">設定</span>
+                <button type="button" onclick="closeSettingsModal()" class="text-sm text-blue-600 font-bold">完了</button>
+            </div>
+
+            <div class="flex-1 overflow-y-auto no-scrollbar p-4 space-y-5 pb-12">
+                <!-- ページ管理・ページ別グリッド列数 -->
+                <div>
+                    <div class="flex items-center justify-between px-2 mb-1.5">
+                        <span class="text-xs font-semibold text-gray-500">ページ管理・ページ別グリッド数</span>
+                        <button type="button" onclick="addPage()" class="text-xs font-bold text-blue-500 flex items-center gap-1">
+                            <i class="fa-solid fa-plus-circle"></i> ページ追加
+                        </button>
+                    </div>
+                    <div id="settingsPagesList" class="space-y-2.5"></div>
+                </div>
+
+                <!-- 表示スタイル・Dockオプション -->
+                <div>
+                    <div class="text-xs font-semibold text-gray-500 px-2 mb-1.5">表示スタイル・Dockオプション</div>
+                    <div class="form-card-box bg-white rounded-2xl divide-y divide-gray-200/50 shadow-xs overflow-hidden transition-colors">
+                        <div class="p-3.5 flex items-center justify-between">
+                            <span class="form-label text-sm text-gray-900 font-medium">表示レイアウト</span>
+                            <div class="bg-gray-500/15 p-0.5 rounded-xl flex gap-0.5 text-xs font-bold">
+                                <button type="button" onclick="setViewMode('tile')" id="btnViewTile" class="px-2.5 py-1 rounded-[9px] bg-blue-600 text-white transition">タイル</button>
+                                <button type="button" onclick="setViewMode('list')" id="btnViewList" class="px-2.5 py-1 rounded-[9px] text-gray-500 transition">リスト</button>
+                                <button type="button" onclick="setViewMode('wallet')" id="btnViewWallet" class="px-2.5 py-1 rounded-[9px] text-gray-500 transition">ウォレット</button>
+                            </div>
+                        </div>
+                        <div class="p-3.5 flex items-center justify-between">
+                            <div>
+                                <div class="form-label text-sm text-gray-900 font-medium">お気に入りDockを常時表示</div>
+                                <div class="text-[11px] text-gray-500">画面下部に最大5つを固定表示</div>
+                            </div>
+                            <input type="checkbox" id="settingsShowDock" onchange="toggleShowDock(this.checked)" class="w-5 h-5 accent-blue-600 rounded">
+                        </div>
+                        <div class="p-3.5 flex items-center justify-between">
+                            <div>
+                                <div class="form-label text-sm text-gray-900 font-medium">コード拡大中もDockを前面表示</div>
+                                <div class="text-[11px] text-gray-500">提示後に続けて決済アプリへ1タップ遷移</div>
+                            </div>
+                            <input type="checkbox" id="settingsKeepDockOnModal" onchange="toggleKeepDockOnModal(this.checked)" class="w-5 h-5 accent-blue-600 rounded">
+                        </div>
+                        <div class="p-3.5 flex items-center justify-between">
+                            <div>
+                                <div class="form-label text-sm text-gray-900 font-medium">Dock登録カードを一覧から隠す</div>
+                                <div class="text-[11px] text-gray-500">ホーム画面のように重複表示を防ぎます</div>
+                            </div>
+                            <input type="checkbox" id="settingsHideDockFromList" onchange="toggleHideDockFromList(this.checked)" class="w-5 h-5 accent-blue-600 rounded">
+                        </div>
+                        <div class="p-3.5 flex items-center justify-between">
+                            <div>
+                                <div class="form-label text-sm text-gray-900 font-medium">タイルにカード名称を表示</div>
+                                <div class="text-[11px] text-gray-500">OFFにするとアイコンのみの表示になります</div>
+                            </div>
+                            <input type="checkbox" id="settingsShowTileLabel" onchange="toggleShowTileLabel(this.checked)" class="w-5 h-5 accent-blue-600 rounded">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 外観・動作 -->
+                <div>
+                    <div class="text-xs font-semibold text-gray-500 px-2 mb-1.5">外観・動作</div>
+                    <div class="form-card-box bg-white rounded-2xl divide-y divide-gray-200/50 shadow-xs overflow-hidden transition-colors">
+                        <div class="p-3.5 flex items-center justify-between">
+                            <span class="form-label text-sm text-gray-900 font-medium">ダークモード</span>
+                            <input type="checkbox" id="settingsDarkToggle" onchange="if(this.checked !== state.settings.isDarkMode) toggleDarkMode()" class="w-5 h-5 accent-blue-600 rounded">
+                        </div>
+                        <div class="p-3.5 flex items-center justify-between">
+                            <div>
+                                <div class="form-label text-sm text-gray-900 font-medium">アプリ起動前に確認画面を表示</div>
+                                <div class="text-[11px] text-gray-500">OFFにするとタップで即座に外部アプリへ遷移</div>
+                            </div>
+                            <input type="checkbox" id="settingsConfirmExternalApp" onchange="toggleConfirmExternalApp(this.checked)" class="w-5 h-5 accent-blue-600 rounded">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ホーム画面アイコン作成（iOS用 apple-touch-icon.png） -->
+                <div>
+                    <div class="text-xs font-semibold text-gray-500 px-2 mb-1.5">ホーム画面アイコン設定（iPhone用）</div>
+                    <div class="form-card-box bg-white rounded-2xl p-4 shadow-xs space-y-3.5 transition-colors">
+                        <div class="flex items-center gap-3.5">
+                            <canvas id="pwaIconPreviewCanvas" width="180" height="180" class="w-16 h-16 rounded-[16px] shadow-md shrink-0 border border-gray-200/60"></canvas>
+                            <div class="flex-1 min-w-0 space-y-1">
+                                <div class="form-label text-sm font-bold text-gray-900">アプリアイコンを作成</div>
+                                <p class="text-[11px] text-gray-500 leading-snug">
+                                    作成した <code class="font-mono text-blue-500">apple-touch-icon.png</code> を <code class="font-mono">index.html</code> と同じ場所に置くとホーム画面に反映されます。
+                                </p>
+                            </div>
+                        </div>
+
+                        <!-- 背景色選択 -->
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs text-gray-500 font-medium">背景カラー</span>
+                            <div class="flex gap-2" id="pwaIconColorPicker">
+                                <button type="button" onclick="setPwaIconColor('#2563EB', '#1D4ED8')" class="w-6 h-6 rounded-full bg-[#2563EB] ring-2 ring-offset-1 ring-blue-500"></button>
+                                <button type="button" onclick="setPwaIconColor('#111827', '#374151')" class="w-6 h-6 rounded-full bg-[#111827] ring-2 ring-offset-1 ring-transparent"></button>
+                                <button type="button" onclick="setPwaIconColor('#059669', '#047857')" class="w-6 h-6 rounded-full bg-[#059669] ring-2 ring-offset-1 ring-transparent"></button>
+                                <button type="button" onclick="setPwaIconColor('#DC2626', '#B91C1C')" class="w-6 h-6 rounded-full bg-[#DC2626] ring-2 ring-offset-1 ring-transparent"></button>
+                                <button type="button" onclick="setPwaIconColor('#7C3AED', '#5B21B6')" class="w-6 h-6 rounded-full bg-[#7C3AED] ring-2 ring-offset-1 ring-transparent"></button>
+                                <button type="button" onclick="setPwaIconColor('#EA580C', '#C2410C')" class="w-6 h-6 rounded-full bg-[#EA580C] ring-2 ring-offset-1 ring-transparent"></button>
+                            </div>
+                        </div>
+
+                        <!-- マーク選択 -->
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs text-gray-500 font-medium">マーク</span>
+                            <div class="flex gap-1.5 text-xs font-bold">
+                                <button type="button" onclick="setPwaIconSymbol('barcode')" class="px-2.5 py-1 rounded-lg bg-gray-500/15 text-gray-600 active:bg-blue-500/20">バーコード</button>
+                                <button type="button" onclick="setPwaIconSymbol('wallet')" class="px-2.5 py-1 rounded-lg bg-gray-500/15 text-gray-600 active:bg-blue-500/20">財布</button>
+                                <button type="button" onclick="setPwaIconSymbol('qr')" class="px-2.5 py-1 rounded-lg bg-gray-500/15 text-gray-600 active:bg-blue-500/20">QR</button>
+                            </div>
+                        </div>
+
+                        <!-- 画像選択＆PNG保存ボタン -->
+                        <div class="flex gap-2 pt-1">
+                            <label class="flex-1 py-2.5 px-3 rounded-xl bg-gray-500/15 active:bg-gray-500/25 text-xs font-bold text-gray-700 form-label flex items-center justify-center gap-1.5 cursor-pointer transition">
+                                <i class="fa-solid fa-image"></i> 好きな写真を選ぶ
+                                <input type="file" accept="image/*" onchange="handlePwaCustomIconUpload(event)" class="hidden">
+                            </label>
+                            <button type="button" onclick="downloadPwaIconPng()" class="flex-1 py-2.5 px-3 rounded-xl bg-blue-600 active:bg-blue-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition">
+                                <i class="fa-solid fa-download"></i> PNGを保存
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- デフォルトアプリ一括反映 ＆ バックアップ -->
+                <div>
+                    <div class="text-xs font-semibold text-gray-500 px-2 mb-1.5">プリセット一括反映・バックアップ</div>
+                    <div class="form-card-box bg-white rounded-2xl divide-y divide-gray-200/50 shadow-xs overflow-hidden transition-colors">
+                        <button type="button" onclick="mergeDefaultPresetApps()" class="w-full p-3.5 flex items-center justify-between text-left active:bg-gray-500/10 transition">
+                            <div>
+                                <div class="form-label text-sm text-indigo-600 font-bold">主要18アプリをまとめて追加（既存維持）</div>
+                                <div class="text-[11px] text-gray-500">未登録の店舗・ポイント・コンビニ18種を追加</div>
+                            </div>
+                            <i class="fa-solid fa-wand-magic-sparkles text-indigo-500"></i>
+                        </button>
+                        <button type="button" onclick="exportBackupJson()" class="w-full p-3.5 flex items-center justify-between text-left active:bg-gray-500/10 transition">
+                            <div>
+                                <div class="form-label text-sm text-blue-600 font-medium">バックアップを書き出す（JSON）</div>
+                                <div class="text-[11px] text-gray-500">機種変更やSafariデータ消去前の保存用</div>
+                            </div>
+                            <i class="fa-solid fa-download text-blue-500"></i>
+                        </button>
+                        <label class="w-full p-3.5 flex items-center justify-between text-left cursor-pointer active:bg-gray-500/10 transition">
+                            <div>
+                                <div class="form-label text-sm text-emerald-600 font-medium">バックアップから復元する</div>
+                                <div class="text-[11px] text-gray-500">保存したJSONファイルを読み込みます</div>
+                            </div>
+                            <i class="fa-solid fa-upload text-emerald-500"></i>
+                            <input type="file" accept=".json,application/json" onchange="importBackupJson(event)" class="hidden">
+                        </label>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- シート4：外部アプリ起動確認ダイアログ -->
+    <!-- ========================================== -->
+    <div id="externalAppModal" class="fixed inset-0 bg-black/55 backdrop-blur-xs z-50 hidden items-center justify-center p-6" onclick="if(event.target===this) closeExternalAppModal()">
+        <div id="extAppBox" class="bg-white rounded-3xl p-6 w-full max-w-[310px] text-center shadow-2xl">
+            <div id="extAppIcon" class="w-16 h-16 rounded-2xl bg-red-600 text-white flex items-center justify-center text-2xl mx-auto mb-4 shadow-md overflow-hidden"></div>
+            <h4 id="extAppTitle" class="text-base font-bold text-gray-900 mb-1">公式アプリを起動しますか？</h4>
+            <p id="extAppDesc" class="text-xs text-gray-500 mb-5 leading-relaxed break-all"></p>
+            <div class="space-y-2">
+                <button type="button" onclick="confirmLaunchExternalApp()" class="w-full py-3 rounded-xl bg-blue-600 text-white text-sm font-bold shadow-xs active:scale-95 transition">
+                    公式アプリを開く
+                </button>
+                <button type="button" onclick="closeExternalAppModal()" class="w-full py-2 rounded-xl text-gray-500 text-xs font-medium">
+                    キャンセル
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- トースト通知 -->
+    <div id="toastNotification" class="fixed top-14 left-1/2 -translate-x-1/2 bg-gray-900/95 text-white px-4 py-2.5 rounded-full shadow-xl z-50 hidden items-center gap-2 text-xs font-bold whitespace-nowrap border border-white/10">
+        <i class="fa-solid fa-circle-info text-blue-400"></i>
+        <span id="toastText"></span>
+    </div>
+
+    <script>
+        const STORAGE_KEY = 'my_wallet_pwa_state_v2';
+
+        // ==========================================
+        // 主要アプリ プリセット辞書（全21種：ご要望18種＋主要決済3種）
+        // ==========================================
+        const APP_PRESETS = {
+            point: [
+                { name: 'dポイント', scheme: 'com.nttdocomo.dpoint.start://', color: '#E60012', icon: 'fa-barcode', isShortcut: false, pageId: 'page_point', inDock: true },
+                { name: 'Vポイント', scheme: 'vpoint://', color: '#005BAC', icon: 'fa-barcode', isShortcut: false, pageId: 'page_point', inDock: true },
+                { name: 'Ponta', scheme: 'jp.ponta.myponta://', color: '#FF6B00', icon: 'fa-barcode', isShortcut: false, pageId: 'page_point', inDock: false },
+                { name: '楽天ペイ', scheme: 'rakutenpay://', color: '#BF0000', icon: 'fa-wallet', isShortcut: false, pageId: 'page_point', inDock: true },
+                { name: 'JREポイント', scheme: 'shortcuts://run-shortcut?name=' + encodeURIComponent('JREポイント'), color: '#008803', icon: 'fa-train', isShortcut: true, pageId: 'page_point', inDock: false },
+                { name: 'iAEON', scheme: 'shortcuts://run-shortcut?name=' + encodeURIComponent('iAEON'), color: '#A50082', icon: 'fa-cart-shopping', isShortcut: true, pageId: 'page_point', inDock: false }
+            ],
+            conv: [
+                { name: 'セブン-イレブン', scheme: 'shortcuts://run-shortcut?name=' + encodeURIComponent('セブン-イレブン'), color: '#F58220', icon: 'fa-store', isShortcut: true, pageId: 'page_conv', inDock: true },
+                { name: 'ファミペイ', scheme: 'familymart-app://', color: '#009944', icon: 'fa-store', isShortcut: false, pageId: 'page_conv', inDock: true },
+                { name: 'ローソン', scheme: 'lawson://', color: '#0068B7', icon: 'fa-store', isShortcut: false, pageId: 'page_conv', inDock: false }
+            ],
+            store: [
+                { name: 'マツキヨ', scheme: 'matsukiyococokara://', color: '#D4A017', icon: 'fa-prescription-bottle-medical', isShortcut: false, pageId: 'page_store', inDock: false },
+                { name: 'サンドラッグ', scheme: 'shortcuts://run-shortcut?name=' + encodeURIComponent('サンドラッグ'), color: '#E60012', icon: 'fa-prescription-bottle-medical', isShortcut: true, pageId: 'page_store', inDock: false },
+                { name: 'スギ薬局', scheme: 'passmartsugi://', color: '#C8102E', icon: 'fa-prescription-bottle-medical', isShortcut: false, pageId: 'page_store', inDock: false },
+                { name: 'クリエイトSD', scheme: 'shortcuts://run-shortcut?name=' + encodeURIComponent('クリエイトSD'), color: '#0068B7', icon: 'fa-prescription-bottle-medical', isShortcut: true, pageId: 'page_store', inDock: false },
+                { name: 'ウェルパーク', scheme: 'shortcuts://run-shortcut?name=' + encodeURIComponent('ウェルパーク'), color: '#009944', icon: 'fa-prescription-bottle-medical', isShortcut: true, pageId: 'page_store', inDock: false },
+                { name: 'ツルハドラッグ', scheme: 'jp.co.tsuruhahd.tsuruhadrug://', color: '#D91E18', icon: 'fa-prescription-bottle-medical', isShortcut: false, pageId: 'page_store', inDock: false },
+                { name: 'イトーヨーカドー', scheme: 'shortcuts://run-shortcut?name=' + encodeURIComponent('イトーヨーカドー'), color: '#004EA2', icon: 'fa-cart-shopping', isShortcut: true, pageId: 'page_store', inDock: false },
+                { name: 'majica', scheme: 'majicaapp://', color: '#1A1A1A', icon: 'fa-bag-shopping', isShortcut: false, pageId: 'page_store', inDock: false },
+                { name: 'MitsuiShoppingPark', scheme: 'mspapp-20141009://', color: '#1B365D', icon: 'fa-bag-shopping', isShortcut: false, pageId: 'page_store', inDock: false }
+            ],
+            pay: [
+                { name: 'PayPay', scheme: 'paypay://', color: '#FF0033', icon: 'fa-wallet', isShortcut: false, pageId: 'page_point', inDock: false },
+                { name: 'd払い', scheme: 'dpayment://', color: '#CC0033', icon: 'fa-wallet', isShortcut: false, pageId: 'page_point', inDock: false },
+                { name: 'au PAY', scheme: 'aupay://', color: '#EB5505', icon: 'fa-wallet', isShortcut: false, pageId: 'page_point', inDock: false }
+            ]
+        };
+
+        // デフォルトの18アプリカード配列を生成するヘルパー
+        function buildDefaultCards() {
+            const list = [...APP_PRESETS.point, ...APP_PRESETS.conv, ...APP_PRESETS.store];
+            return list.map((item, idx) => ({
+                id: 1000 + idx,
+                pageId: item.pageId,
+                name: item.name,
+                codeValue: '',
+                codeType: 'qr',
+                barcodeFormat: 'CODE128',
+                hasSubCode: false,
+                subCodeValue: '',
+                subCodeType: 'qr',
+                memo: item.isShortcut ? '※iOSショートカット「' + item.name + '」を作成すると起動できます' : '',
+                isDynamic: true,
+                urlScheme: item.scheme,
+                colorHex: item.color,
+                inDock: !!item.inDock,
+                iconClass: item.icon,
+                customIconUrl: ''
+            }));
+        }
+
+        function getDefaultState() {
+            return {
+                pages: [
+                    { id: 'page_point', name: '主要ポイント', cols: 3 },
+                    { id: 'page_conv', name: 'コンビニ', cols: 3 },
+                    { id: 'page_store', name: '店舗会員証', cols: 3 }
+                ],
+                cards: buildDefaultCards(),
+                settings: {
+                    currentPageId: 'page_point',
+                    viewMode: 'tile',
+                    showTileLabel: true,
+                    showDock: true,
+                    keepDockOnModal: true,
+                    hideDockFromList: false, // 初期状態は一覧にも全アプリが見えるようにOFF（設定でON可）
+                    confirmExternalApp: false, // 初期状態は1タップ即起動
+                    isDarkMode: false
+                }
+            };
+        }
+
+        let state = loadState();
+        let selectedFormPageId = state.settings.currentPageId;
+        let selectedNewColor = '#1565C0';
+        let selectedIconClass = 'fa-barcode';
+        let selectedCustomIconUrl = '';
+        let isEditMode = false;
+        let editingCardId = null;
+        let activeModalCard = null;
+        let activeCodeSide = 'front';
+        let pendingExternalUrl = '';
+        let longPressTimer = null;
+        let didTriggerLongPress = false;
+
+        function loadState() {
+            try {
+                const saved = localStorage.getItem(STORAGE_KEY);
+                if (saved) {
+                    const parsed = JSON.parse(saved);
+                    if (parsed && Array.isArray(parsed.pages) && Array.isArray(parsed.cards)) {
+                        return parsed;
+                    }
+                }
+            } catch (e) {}
+            return getDefaultState();
+        }
+
+        function saveState() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+            } catch (e) {
+                showToast('保存容量がいっぱいです。カスタム画像を減らしてください');
+            }
+        }
+
+        // PWAホーム画面アイコン（SVG→Canvasで自動生成）
+        let pwaIconConfig = {
+            c1: '#2563EB',
+            c2: '#1D4ED8',
+            symbol: 'barcode',
+            customImg: null
+        };
+
+        function drawPwaIconOnCanvas(canvas) {
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, 180, 180);
+
+            if (pwaIconConfig.customImg) {
+                const img = pwaIconConfig.customImg;
+                const minSide = Math.min(img.width, img.height);
+                const sx = (img.width - minSide) / 2;
+                const sy = (img.height - minSide) / 2;
+                ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, 180, 180);
+                return;
+            }
+
+            const grad = ctx.createLinearGradient(0, 0, 180, 180);
+            grad.addColorStop(0, pwaIconConfig.c1);
+            grad.addColorStop(1, pwaIconConfig.c2);
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, 180, 180);
+
+            ctx.fillStyle = '#FFFFFF';
+            if (pwaIconConfig.symbol === 'barcode') {
+                const bars = [26, 36, 48, 56, 70, 86, 96, 110, 124, 134, 148];
+                const widths = [6, 4, 8, 4, 10, 5, 8, 6, 4, 8, 6];
+                bars.forEach((x, i) => ctx.fillRect(x, 46, widths[i], 88));
+            } else if (pwaIconConfig.symbol === 'wallet') {
+                // シンプルなウォレット図形
+                ctx.beginPath();
+                ctx.roundRect(30, 50, 120, 84, 18);
+                ctx.fill();
+                ctx.fillStyle = pwaIconConfig.c2;
+                ctx.beginPath();
+                ctx.roundRect(108, 78, 46, 28, 10);
+                ctx.fill();
+                ctx.fillStyle = '#FFFFFF';
+                ctx.beginPath();
+                ctx.arc(124, 92, 6, 0, Math.PI * 2);
+                ctx.fill();
+            } else if (pwaIconConfig.symbol === 'qr') {
+                // シンプルなQRパターン
+                const drawFinder = (x, y) => {
+                    ctx.fillStyle = '#FFFFFF';
+                    ctx.fillRect(x, y, 44, 44);
+                    ctx.fillStyle = pwaIconConfig.c1;
+                    ctx.fillRect(x + 8, y + 8, 28, 28);
+                    ctx.fillStyle = '#FFFFFF';
+                    ctx.fillRect(x + 15, y + 15, 14, 14);
+                };
+                drawFinder(32, 32);
+                drawFinder(104, 32);
+                drawFinder(32, 104);
+                ctx.fillStyle = '#FFFFFF';
+                ctx.fillRect(104, 104, 16, 16);
+                ctx.fillRect(132, 104, 16, 16);
+                ctx.fillRect(118, 118, 16, 16);
+                ctx.fillRect(104, 132, 16, 16);
+                ctx.fillRect(132, 132, 16, 16);
+            }
+        }
+
+        function setPwaIconColor(c1, c2) {
+            pwaIconConfig.c1 = c1;
+            pwaIconConfig.c2 = c2;
+            pwaIconConfig.customImg = null;
+            drawPwaIconOnCanvas(document.getElementById('pwaIconPreviewCanvas'));
+        }
+
+        function setPwaIconSymbol(symbol) {
+            pwaIconConfig.symbol = symbol;
+            pwaIconConfig.customImg = null;
+            drawPwaIconOnCanvas(document.getElementById('pwaIconPreviewCanvas'));
+        }
+
+        function handlePwaCustomIconUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            loadImageFromFile(file).then(img => {
+                pwaIconConfig.customImg = img;
+                drawPwaIconOnCanvas(document.getElementById('pwaIconPreviewCanvas'));
+                showToast('アイコン画像を読み込みました');
+            });
+            event.target.value = '';
+        }
+
+        function downloadPwaIconPng() {
+            const canvas = document.getElementById('pwaIconPreviewCanvas');
+            if (!canvas) return;
+            drawPwaIconOnCanvas(canvas);
+            const url = canvas.toDataURL('image/png');
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'apple-touch-icon.png';
+            a.click();
+            showToast('apple-touch-icon.png を保存しました');
+        }
+
+        function setupPwaIcon() {
+            drawPwaIconOnCanvas(document.getElementById('pwaIconPreviewCanvas'));
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            setupPwaIcon();
+            applyThemeUI();
+            setViewMode(state.settings.viewMode, false);
+            renderCategoryTabs();
+            renderCards();
+            renderDock();
+            renderSchemePresets('point');
+        });
+
+        // ==========================================
+        // トースト通知
+        // ==========================================
+        function showToast(message) {
+            const toast = document.getElementById('toastNotification');
+            document.getElementById('toastText').textContent = message;
+            toast.classList.remove('hidden');
+            toast.classList.add('flex');
+            clearTimeout(window._pwaToastTimer);
+            window._pwaToastTimer = setTimeout(() => {
+                toast.classList.add('hidden');
+                toast.classList.remove('flex');
+            }, 2400);
+        }
+
+        // ==========================================
+        // ページ管理・タブ描画
+        // ==========================================
+        function renderCategoryTabs() {
+            const wrap = document.getElementById('categorySegmentWrap');
+            if (!state.pages.some(p => p.id === state.settings.currentPageId) && state.pages.length > 0) {
+                state.settings.currentPageId = state.pages[0].id;
+            }
+            const isDark = state.settings.isDarkMode;
+            const isCompact = state.pages.length >= 4;
+            const widthClass = state.pages.length <= 5 ? 'flex-1 min-w-0' : 'shrink-0 min-w-[72px]';
+            const textSizeClass = state.pages.length >= 5 ? 'text-[10px] px-1' : (state.pages.length >= 3 ? 'text-[11px] px-1.5' : 'text-xs px-2.5');
+
+            wrap.innerHTML = state.pages.map((page, idx) => {
+                const isActive = page.id === state.settings.currentPageId;
+                const activeCls = isDark
+                    ? `${widthClass} ${textSizeClass} py-2 rounded-[10px] bg-[#2C2C2E] text-white shadow-sm flex items-center justify-center gap-1 transition`
+                    : `${widthClass} ${textSizeClass} py-2 rounded-[10px] bg-white text-gray-900 shadow-sm flex items-center justify-center gap-1 transition`;
+                const inactiveCls = isDark
+                    ? `${widthClass} ${textSizeClass} py-2 rounded-[10px] text-gray-400 flex items-center justify-center gap-1 transition`
+                    : `${widthClass} ${textSizeClass} py-2 rounded-[10px] text-gray-600 flex items-center justify-center gap-1 transition`;
+                const icon = idx === 0 ? 'fa-barcode' : (idx === 1 ? 'fa-store' : 'fa-bag-shopping');
+                return `
+                    <button type="button" onclick="setCategoryTab('${page.id}')" class="${isActive ? activeCls : inactiveCls}">
+                        ${!isCompact ? `<i class="fa-solid ${icon} text-[10px] shrink-0"></i>` : ''}
+                        <span class="truncate">${escapeHtml(page.name)}</span>
+                    </button>
+                `;
+            }).join('');
+        }
+
+        function setCategoryTab(pageId) {
+            state.settings.currentPageId = pageId;
+            saveState();
+            renderCategoryTabs();
+            renderCards();
+        }
+
+        function renderFormPageSelector() {
+            const container = document.getElementById('formCategorySelector');
+            if (!state.pages.some(p => p.id === selectedFormPageId) && state.pages.length > 0) {
+                selectedFormPageId = state.pages[0].id;
+            }
+            container.innerHTML = state.pages.map(page => {
+                const isSelected = page.id === selectedFormPageId;
+                const cls = isSelected
+                    ? 'py-1 px-2.5 rounded-[9px] bg-blue-600 text-white shadow-xs shrink-0 transition'
+                    : 'py-1 px-2.5 rounded-[9px] text-gray-500 shrink-0 transition';
+                return `<button type="button" onclick="selectFormCategory('${page.id}')" class="${cls}">${escapeHtml(page.name)}</button>`;
+            }).join('');
+        }
+
+        function selectFormCategory(pageId) {
+            selectedFormPageId = pageId;
+            renderFormPageSelector();
+        }
+
+        function renderSettingsPagesList() {
+            const list = document.getElementById('settingsPagesList');
+            const isDark = state.settings.isDarkMode;
+            const boxBg = isDark ? 'bg-[#1C1C1E]' : 'bg-white';
+            const inputColor = isDark ? 'text-white' : 'text-gray-900';
+
+            list.innerHTML = state.pages.map((page, idx) => `
+                <div class="form-card-box ${boxBg} rounded-2xl p-3.5 shadow-xs space-y-2.5 transition-colors">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs font-bold text-blue-500 shrink-0">ページ ${idx + 1}</span>
+                        <input type="text" value="${escapeHtml(page.name)}" oninput="updatePageName('${page.id}', this.value)" class="form-input flex-1 text-sm font-bold bg-transparent ${inputColor} focus:outline-none border-b border-gray-300/40 pb-0.5">
+                        ${state.pages.length > 1 ? `
+                            <button type="button" onclick="deletePage('${page.id}')" class="w-7 h-7 rounded-lg bg-red-500/10 text-red-500 flex items-center justify-center text-xs shrink-0">
+                                <i class="fa-solid fa-trash-can"></i>
+                            </button>
+                        ` : ''}
+                    </div>
+                    <div class="flex items-center justify-between pt-1">
+                        <span class="text-[11px] text-gray-500">タイル表示の列数</span>
+                        <div class="flex gap-1">
+                            ${[2, 3, 4, 5].map(col => {
+                                const btnCls = page.cols === col
+                                    ? 'px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-bold shadow-xs'
+                                    : 'px-2.5 py-1 rounded-lg bg-gray-500/15 text-gray-500 text-[11px] font-semibold';
+                                return `<button type="button" onclick="setPageTileColumns('${page.id}', ${col})" class="${btnCls}">${col}列</button>`;
+                            }).join('')}
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function addPage() {
+            state.pages.push({ id: 'page_' + Date.now(), name: `ページ ${state.pages.length + 1}`, cols: 3 });
+            saveState();
+            renderSettingsPagesList();
+            renderCategoryTabs();
+        }
+
+        function deletePage(pageId) {
+            if (state.pages.length <= 1) return;
+            const fallbackId = state.pages.find(p => p.id !== pageId).id;
+            state.cards.forEach(c => { if (c.pageId === pageId) c.pageId = fallbackId; });
+            state.pages = state.pages.filter(p => p.id !== pageId);
+            if (state.settings.currentPageId === pageId) state.settings.currentPageId = fallbackId;
+            saveState();
+            renderSettingsPagesList();
+            renderCategoryTabs();
+            renderCards();
+        }
+
+        function updatePageName(pageId, name) {
+            const p = state.pages.find(x => x.id === pageId);
+            if (!p) return;
+            p.name = name.trim() || '名称未設定';
+            saveState();
+            renderCategoryTabs();
+        }
+
+        function setPageTileColumns(pageId, cols) {
+            const p = state.pages.find(x => x.id === pageId);
+            if (!p) return;
+            p.cols = cols;
+            saveState();
+            renderSettingsPagesList();
+            renderCards();
+        }
+
+        // ==========================================
+        // 表示モード＆設定トグル
+        // ==========================================
+        function toggleViewMode() {
+            const order = ['tile', 'list', 'wallet'];
+            const next = order[(order.indexOf(state.settings.viewMode) + 1) % order.length];
+            setViewMode(next, true);
+        }
+
+        function setViewMode(mode, shouldSave = true) {
+            state.settings.viewMode = mode;
+            const btn = document.getElementById('headerViewModeBtn');
+            if (mode === 'tile') btn.innerHTML = '<i class="fa-solid fa-list"></i>';
+            else if (mode === 'list') btn.innerHTML = '<i class="fa-solid fa-layer-group"></i>';
+            else btn.innerHTML = '<i class="fa-solid fa-border-all"></i>';
+
+            ['tile', 'list', 'wallet'].forEach(m => {
+                const el = document.getElementById('btnView' + m.charAt(0).toUpperCase() + m.slice(1));
+                if (el) {
+                    el.className = m === mode
+                        ? 'px-2.5 py-1 rounded-[9px] bg-blue-600 text-white transition'
+                        : 'px-2.5 py-1 rounded-[9px] text-gray-500 transition';
+                }
+            });
+            if (shouldSave) saveState();
+            renderCards();
+        }
+
+        function toggleShowDock(v) { state.settings.showDock = v; saveState(); renderDock(); renderCards(); }
+        function toggleKeepDockOnModal(v) { state.settings.keepDockOnModal = v; saveState(); updateDockLayerForModal(); }
+        function toggleHideDockFromList(v) { state.settings.hideDockFromList = v; saveState(); renderCards(); }
+        function toggleShowTileLabel(v) { state.settings.showTileLabel = v; saveState(); renderCards(); }
+        function toggleConfirmExternalApp(v) { state.settings.confirmExternalApp = v; saveState(); }
+
+        function updateDockLayerForModal() {
+            const dockContainer = document.getElementById('dockContainer');
+            const codeSheet = document.getElementById('codeSheet');
+            const hintText = document.getElementById('codeModalHintText');
+            if (state.settings.keepDockOnModal && state.settings.showDock) {
+                dockContainer.classList.remove('z-10');
+                dockContainer.classList.add('z-40');
+                codeSheet.classList.add('pb-24');
+                hintText.innerHTML = 'レジのリーダーにかざしてください。<br>下のDockから続けて決済アプリへ切り替えられます。';
+            } else {
+                dockContainer.classList.remove('z-40');
+                dockContainer.classList.add('z-10');
+                codeSheet.classList.remove('pb-24');
+                hintText.textContent = 'レジのリーダーにかざしてください。';
+            }
+        }
+
+        // ==========================================
+        // 長押し編集モード ＆ タッチ並び替え
+        // ==========================================
+        function startPressTimer() {
+            didTriggerLongPress = false;
+            clearTimeout(longPressTimer);
+            longPressTimer = setTimeout(() => {
+                didTriggerLongPress = true;
+                enterEditMode();
+            }, 480);
+        }
+
+        function cancelPressTimer() {
+            clearTimeout(longPressTimer);
+        }
+
+        function enterEditMode() {
+            if (isEditMode) return;
+            isEditMode = true;
+            document.getElementById('btnDoneEditMode').classList.remove('hidden');
+            document.getElementById('reorderBanner').classList.remove('hidden');
+            renderCards();
+            renderDock();
+        }
+
+        function exitEditMode() {
+            isEditMode = false;
+            document.getElementById('btnDoneEditMode').classList.add('hidden');
+            document.getElementById('reorderBanner').classList.add('hidden');
+            renderCards();
+            renderDock();
+        }
+
+        function handleCardClick(id) {
+            if (didTriggerLongPress) {
+                didTriggerLongPress = false;
+                return;
+            }
+            if (isEditMode) openEditModal(id);
+            else openCardById(id);
+        }
+
+        function moveCardOrder(id, direction, e) {
+            if (e) e.stopPropagation();
+            const idx = state.cards.findIndex(c => c.id === id);
+            if (idx === -1) return;
+            const card = state.cards[idx];
+
+            // 同じ表示グループ内（Dock内 or 同ページ内）の隣接要素と入れ替え
+            const isDockMove = card.inDock && state.settings.showDock && state.settings.hideDockFromList;
+            const siblingIndices = [];
+            state.cards.forEach((c, i) => {
+                if (isDockMove ? c.inDock : (c.pageId === card.pageId && !(state.settings.showDock && state.settings.hideDockFromList && c.inDock))) {
+                    siblingIndices.push(i);
+                }
+            });
+            const pos = siblingIndices.indexOf(idx);
+            const targetPos = pos + direction;
+            if (targetPos < 0 || targetPos >= siblingIndices.length) return;
+
+            const swapIdx = siblingIndices[targetPos];
+            const tmp = state.cards[idx];
+            state.cards[idx] = state.cards[swapIdx];
+            state.cards[swapIdx] = tmp;
+            saveState();
+            renderCards();
+            renderDock();
+        }
+
+        function toggleCardDock(id, e) {
+            if (e) e.stopPropagation();
+            const card = state.cards.find(c => c.id === id);
+            if (!card) return;
+            if (!card.inDock) {
+                if (state.cards.filter(c => c.inDock).length >= 5) {
+                    showToast('Dockには最大5つまで登録できます');
+                    return;
+                }
+                card.inDock = true;
+            } else {
+                card.inDock = false;
+            }
+            saveState();
+            renderCards();
+            renderDock();
+        }
+
+        // ==========================================
+        // Dock・カード一覧描画
+        // ==========================================
+        function renderIconContent(card, sizeClass = 'text-lg') {
+            if (card.customIconUrl) {
+                return `<img src="${card.customIconUrl}" alt="" class="w-full h-full object-cover">`;
+            }
+            return `<i class="fa-solid ${card.iconClass || (card.isDynamic ? 'fa-arrow-up-right-from-square' : (card.codeType === 'qr' ? 'fa-qrcode' : 'fa-barcode'))} ${sizeClass}"></i>`;
+        }
+
+        function renderDock() {
+            const dockContainer = document.getElementById('dockContainer');
+            const dockBar = document.getElementById('dockBar');
+            if (!state.settings.showDock) {
+                dockContainer.classList.add('hidden');
+                return;
+            }
+            dockContainer.classList.remove('hidden');
+
+            const dockCards = state.cards.filter(c => c.inDock).slice(0, 5);
+            const jiggleCls = isEditMode ? 'jiggle-mode' : '';
+
+            if (dockCards.length === 0) {
+                dockBar.innerHTML = `<div class="py-2 text-xs text-gray-400 text-center w-full">長押し編集モードの★でDockに追加（最大5つ）</div>`;
+                return;
+            }
+
+            dockBar.innerHTML = dockCards.map(card => `
+                <div
+                    ontouchstart="startPressTimer()"
+                    ontouchend="cancelPressTimer()"
+                    onmousedown="startPressTimer()"
+                    onmouseup="cancelPressTimer()"
+                    onmouseleave="cancelPressTimer()"
+                    onclick="handleCardClick(${card.id})"
+                    style="background-color: ${card.colorHex};"
+                    class="${jiggleCls} relative w-13 h-13 w-[52px] h-[52px] rounded-2xl text-white flex items-center justify-center shadow-sm cursor-pointer active:scale-90 transition-transform shrink-0">
+                    <div class="w-full h-full rounded-2xl overflow-hidden flex items-center justify-center">
+                        ${renderIconContent(card, 'text-lg')}
+                    </div>
+                    ${isEditMode ? `
+                        <button type="button" onclick="toggleCardDock(${card.id}, event)" class="absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full bg-amber-400 text-gray-900 shadow-sm flex items-center justify-center text-[9px] z-10">
+                            <i class="fa-solid fa-star"></i>
+                        </button>
+                        <button type="button" onclick="moveCardOrder(${card.id}, 1, event)" class="absolute -bottom-1.5 -right-1.5 w-5 h-5 rounded-full bg-blue-600 text-white shadow-sm flex items-center justify-center text-[9px] z-10">
+                            <i class="fa-solid fa-arrow-right"></i>
+                        </button>
+                    ` : ''}
+                </div>
+            `).join('');
+        }
+
+        function renderCards() {
+            const container = document.getElementById('cardsContainer');
+            const keyword = (document.getElementById('searchInput').value || '').toLowerCase();
+            const activePage = state.pages.find(p => p.id === state.settings.currentPageId) || state.pages[0];
+            const tileColumns = activePage ? activePage.cols : 3;
+
+            const filtered = state.cards.filter(c => {
+                if (keyword) return c.name.toLowerCase().includes(keyword);
+                if (state.settings.showDock && state.settings.hideDockFromList && c.inDock) return false;
+                return c.pageId === state.settings.currentPageId;
+            });
+
+            if (filtered.length === 0) {
+                container.innerHTML = `
+                    <div class="h-60 flex flex-col items-center justify-center text-gray-400 text-center px-6">
+                        <i class="fa-regular fa-credit-card text-4xl mb-3 opacity-50"></i>
+                        <p class="text-sm font-semibold">カードがありません</p>
+                        <p class="text-xs mt-1">右上の「＋」ボタンから追加できます</p>
+                    </div>
+                `;
+                return;
+            }
+
+            const jiggleCls = isEditMode ? 'jiggle-mode' : '';
+            const showLabel = state.settings.showTileLabel;
+
+            if (state.settings.viewMode === 'tile') {
+                let gridClass = 'grid-cols-2 gap-3.5';
+                let cardClass = showLabel ? 'h-32 rounded-3xl p-4 justify-between' : 'aspect-square rounded-3xl p-4 items-center justify-center';
+                let iconBoxClass = showLabel ? 'w-11 h-11 rounded-2xl' : 'w-16 h-16 rounded-2xl';
+                let iconTextClass = showLabel ? 'text-xl' : 'text-3xl';
+                let titleClass = 'text-xs font-bold leading-snug line-clamp-2';
+
+                if (tileColumns === 3) {
+                    gridClass = 'grid-cols-3 gap-2.5';
+                    cardClass = showLabel ? 'h-24 rounded-2xl p-2.5 justify-between' : 'aspect-square rounded-2xl p-2.5 items-center justify-center';
+                    iconBoxClass = showLabel ? 'w-9 h-9 rounded-xl' : 'w-12 h-12 rounded-2xl';
+                    iconTextClass = showLabel ? 'text-base' : 'text-xl';
+                    titleClass = 'text-[10px] font-bold leading-tight line-clamp-2';
+                } else if (tileColumns === 4) {
+                    gridClass = 'grid-cols-4 gap-2';
+                    cardClass = showLabel ? 'h-20 rounded-2xl p-2 items-center text-center justify-between' : 'aspect-square rounded-2xl p-2 items-center justify-center';
+                    iconBoxClass = showLabel ? 'w-8 h-8 rounded-xl mx-auto' : 'w-10 h-10 rounded-xl';
+                    iconTextClass = showLabel ? 'text-sm' : 'text-lg';
+                    titleClass = 'text-[9px] font-bold leading-tight line-clamp-1 w-full';
+                } else if (tileColumns === 5) {
+                    gridClass = 'grid-cols-5 gap-1.5';
+                    cardClass = showLabel ? 'h-16 rounded-xl p-1.5 items-center text-center justify-between' : 'aspect-square rounded-xl p-1.5 items-center justify-center';
+                    iconBoxClass = showLabel ? 'w-7 h-7 rounded-lg mx-auto' : 'w-8 h-8 rounded-lg';
+                    iconTextClass = showLabel ? 'text-xs' : 'text-sm';
+                    titleClass = 'text-[8px] font-bold leading-tight line-clamp-1 w-full';
+                }
+
+                container.innerHTML = `
+                    <div class="grid ${gridClass} pb-4">
+                        ${filtered.map(card => `
+                            <div
+                                ontouchstart="startPressTimer()"
+                                ontouchend="cancelPressTimer()"
+                                onmousedown="startPressTimer()"
+                                onmouseup="cancelPressTimer()"
+                                onmouseleave="cancelPressTimer()"
+                                onclick="handleCardClick(${card.id})"
+                                style="background-color: ${card.colorHex};"
+                                class="${jiggleCls} relative ${cardClass} text-white shadow-md flex flex-col cursor-pointer active:scale-95 transition-transform">
+                                ${isEditMode ? `
+                                    <button type="button" onclick="toggleCardDock(${card.id}, event)" class="absolute -top-1.5 -left-1.5 w-6 h-6 rounded-full ${card.inDock ? 'bg-amber-400 text-gray-900' : 'bg-white text-gray-400'} shadow-md flex items-center justify-center text-[10px] z-10">
+                                        <i class="fa-solid fa-star"></i>
+                                    </button>
+                                    <div class="absolute -bottom-1.5 right-1 flex gap-1 z-10">
+                                        <button type="button" onclick="moveCardOrder(${card.id}, -1, event)" class="w-5 h-5 rounded-full bg-white text-gray-800 shadow flex items-center justify-center text-[9px]"><i class="fa-solid fa-chevron-left"></i></button>
+                                        <button type="button" onclick="moveCardOrder(${card.id}, 1, event)" class="w-5 h-5 rounded-full bg-white text-gray-800 shadow flex items-center justify-center text-[9px]"><i class="fa-solid fa-chevron-right"></i></button>
+                                    </div>
+                                ` : ''}
+
+                                ${showLabel ? `
+                                    <div class="flex justify-between items-start w-full">
+                                        <div class="${iconBoxClass} bg-white/20 backdrop-blur-xs flex items-center justify-center overflow-hidden shadow-xs shrink-0">
+                                            ${renderIconContent(card, iconTextClass)}
+                                        </div>
+                                        ${tileColumns <= 3 && card.isDynamic ? `<i class="fa-solid fa-arrow-up-right-from-square text-[9px] opacity-80"></i>` : ''}
+                                    </div>
+                                    <div class="${titleClass} drop-shadow-xs">${escapeHtml(card.name)}</div>
+                                ` : `
+                                    <div class="${iconBoxClass} bg-white/20 backdrop-blur-xs flex items-center justify-center overflow-hidden shadow-xs shrink-0">
+                                        ${renderIconContent(card, iconTextClass)}
+                                    </div>
+                                `}
+                            </div>
+                        `).join('')}
+                    </div>
+                `;
+            } else if (state.settings.viewMode === 'wallet') {
+                container.innerHTML = `
+                    <div class="pt-1 pb-8">
+                        ${filtered.map((card, index) => `
+                            <div
+                                ontouchstart="startPressTimer()"
+                                ontouchend="cancelPressTimer()"
+                                onmousedown="startPressTimer()"
+                                onmouseup="cancelPressTimer()"
+                                onmouseleave="cancelPressTimer()"
+                                onclick="handleCardClick(${card.id})"
+                                style="background-color: ${card.colorHex}; ${index > 0 ? 'margin-top: -64px;' : ''} z-index: ${index + 1};"
+                                class="${jiggleCls} relative h-32 rounded-[26px] p-4 text-white shadow-[0_-4px_16px_rgba(0,0,0,0.22)] border-t border-white/25 flex flex-col justify-between cursor-pointer active:scale-[0.98] transition-all">
+                                <div class="flex items-center justify-between gap-2">
+                                    <div class="flex items-center gap-2.5 min-w-0">
+                                        <div class="w-8 h-8 rounded-xl bg-white/20 flex items-center justify-center overflow-hidden shrink-0">
+                                            ${renderIconContent(card, 'text-sm')}
+                                        </div>
+                                        <span class="text-sm font-bold truncate">${escapeHtml(card.name)}</span>
+                                    </div>
+                                    <div class="flex items-center gap-1.5 shrink-0">
+                                        ${card.hasSubCode ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-black/25">表裏</span>` : ''}
+                                        ${card.isDynamic ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-white/25">起動</span>` : ''}
+                                    </div>
+                                </div>
+                                <div class="flex items-end justify-between opacity-75 text-[10px] font-mono">
+                                    <span class="truncate max-w-[220px]">${card.isDynamic ? escapeHtml(card.urlScheme || 'APP') : (card.codeType === 'qr' ? 'QR PASS' : 'BARCODE')}</span>
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+                `;
+            } else {
+                const isDark = state.settings.isDarkMode;
+                const rowBg = isDark ? 'bg-[#1C1C1E] border-gray-800' : 'bg-white border-gray-100';
+                const rowTitle = isDark ? 'text-white' : 'text-gray-900';
+                container.innerHTML = `
+                    <div class="space-y-2.5 pb-6">
+                        ${filtered.map(card => `
+                            <div
+                                ontouchstart="startPressTimer()"
+                                ontouchend="cancelPressTimer()"
+                                onmousedown="startPressTimer()"
+                                onmouseup="cancelPressTimer()"
+                                onmouseleave="cancelPressTimer()"
+                                onclick="handleCardClick(${card.id})"
+                                class="${jiggleCls} ${rowBg} rounded-2xl p-3.5 shadow-xs border flex items-center gap-3.5 cursor-pointer active:scale-[0.98] transition-transform">
+                                <div style="background-color: ${card.colorHex};" class="w-12 h-12 rounded-2xl text-white flex items-center justify-center shrink-0 overflow-hidden">
+                                    ${renderIconContent(card, 'text-lg')}
+                                </div>
+                                <div class="flex-1 min-w-0">
+                                    <h4 class="text-sm font-bold ${rowTitle} truncate">${escapeHtml(card.name)}</h4>
+                                    <p class="text-xs text-gray-500 mt-0.5">
+                                        ${card.isDynamic ? '外部アプリを起動' : (card.hasSubCode ? '表・裏2コード表示' : (card.codeType === 'qr' ? 'QRコード表示' : 'バーコード表示'))}
+                                    </p>
+                                </div>
+                                ${isEditMode ? `
+                                    <div class="flex items-center gap-1">
+                                        <button type="button" onclick="toggleCardDock(${card.id}, event)" class="w-8 h-8 rounded-lg ${card.inDock ? 'bg-amber-400/20 text-amber-500' : 'bg-gray-500/10 text-gray-400'} flex items-center justify-center text-xs"><i class="fa-solid fa-star"></i></button>
+                                        <button type="button" onclick="moveCardOrder(${card.id}, -1, event)" class="w-7 h-8 rounded-lg bg-gray-500/10 text-gray-500 flex items-center justify-center text-xs"><i class="fa-solid fa-arrow-up"></i></button>
+                                        <button type="button" onclick="moveCardOrder(${card.id}, 1, event)" class="w-7 h-8 rounded-lg bg-gray-500/10 text-gray-500 flex items-center justify-center text-xs"><i class="fa-solid fa-arrow-down"></i></button>
+                                    </div>
+                                ` : `<i class="fa-solid fa-chevron-right text-gray-400 text-xs"></i>`}
+                            </div>
+                        `).join('')}
+                    </div>
+                `;
+            }
+        }
+
+        // ==========================================
+        // カード起動（バーコード拡大 / 本物のURLスキーム起動）
+        // ==========================================
+        function openCardById(id) {
+            const card = state.cards.find(c => c.id === id);
+            if (!card) return;
+
+            if (card.isDynamic) {
+                const codeModal = document.getElementById('codeModal');
+                if (!codeModal.classList.contains('hidden')) closeCodeModal();
+
+                const targetUrl = (card.urlScheme || '').trim();
+                if (!targetUrl) {
+                    showToast('URLスキームが未設定です');
+                    return;
+                }
+                if (!state.settings.confirmExternalApp) {
+                    window.location.href = targetUrl;
+                    return;
+                }
+                pendingExternalUrl = targetUrl;
+                const extIcon = document.getElementById('extAppIcon');
+                extIcon.style.backgroundColor = card.colorHex;
+                extIcon.innerHTML = renderIconContent(card, 'text-2xl');
+                document.getElementById('extAppTitle').textContent = `「${card.name}」を起動`;
+                document.getElementById('extAppDesc').textContent = targetUrl;
+                const extModal = document.getElementById('externalAppModal');
+                extModal.classList.remove('hidden');
+                extModal.classList.add('flex');
+                return;
+            }
+
+            activeModalCard = card;
+            activeCodeSide = 'front';
+            document.getElementById('modalCardName').textContent = card.name;
+
+            const sideSwitcher = document.getElementById('modalSideSwitcher');
+            if (card.hasSubCode && card.subCodeValue) {
+                sideSwitcher.classList.remove('hidden');
+                sideSwitcher.classList.add('inline-flex');
+            } else {
+                sideSwitcher.classList.add('hidden');
+                sideSwitcher.classList.remove('inline-flex');
+            }
+
+            const memoEl = document.getElementById('modalCardMemo');
+            if (card.memo && card.memo.trim()) {
+                memoEl.textContent = '📝 ' + card.memo;
+                memoEl.classList.remove('hidden');
+            } else {
+                memoEl.classList.add('hidden');
+            }
+
+            renderActiveBarcodeSide();
+            updateDockLayerForModal();
+
+            const modal = document.getElementById('codeModal');
+            const sheet = document.getElementById('codeSheet');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            setTimeout(() => {
+                sheet.classList.remove('ios-sheet-hidden');
+                sheet.classList.add('ios-sheet-visible');
+            }, 10);
+        }
+
+        function confirmLaunchExternalApp() {
+            const url = pendingExternalUrl;
+            closeExternalAppModal();
+            if (url) window.location.href = url;
+        }
+
+        function closeExternalAppModal() {
+            const extModal = document.getElementById('externalAppModal');
+            extModal.classList.add('hidden');
+            extModal.classList.remove('flex');
+        }
+
+        function switchCodeSide(side) {
+            activeCodeSide = side;
+            renderActiveBarcodeSide();
+        }
+
+        function renderActiveBarcodeSide() {
+            if (!activeModalCard) return;
+            const isBack = activeCodeSide === 'back' && activeModalCard.hasSubCode;
+            const codeType = isBack ? activeModalCard.subCodeType : activeModalCard.codeType;
+            const codeValue = isBack ? activeModalCard.subCodeValue : activeModalCard.codeValue;
+            const barcodeFormat = isBack ? 'CODE128' : (activeModalCard.barcodeFormat || 'CODE128');
+
+            const btnFront = document.getElementById('btnSideFront');
+            const btnBack = document.getElementById('btnSideBack');
+            if (isBack) {
+                btnFront.className = 'px-4 py-1.5 rounded-[9px] text-gray-500 transition';
+                btnBack.className = 'px-4 py-1.5 rounded-[9px] bg-white text-gray-900 shadow-xs transition';
+            } else {
+                btnFront.className = 'px-4 py-1.5 rounded-[9px] bg-white text-gray-900 shadow-xs transition';
+                btnBack.className = 'px-4 py-1.5 rounded-[9px] text-gray-500 transition';
+            }
+
+            document.getElementById('modalCardNumber').textContent = codeValue;
+            const displayArea = document.getElementById('barcodeDisplayArea');
+            displayArea.innerHTML = '';
+
+            if (codeType === 'qr') {
+                const qrDiv = document.createElement('div');
+                displayArea.appendChild(qrDiv);
+                new QRCode(qrDiv, {
+                    text: codeValue || 'https://example.com',
+                    width: 175,
+                    height: 175,
+                    colorDark: '#000000',
+                    colorLight: '#ffffff',
+                    correctLevel: QRCode.CorrectLevel.M
+                });
+            } else {
+                const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                svg.style.maxWidth = '100%';
+                displayArea.appendChild(svg);
+                try {
+                    JsBarcode(svg, codeValue || '123456789012', {
+                        format: barcodeFormat,
+                        lineColor: '#000000',
+                        width: 2,
+                        height: 92,
+                        displayValue: false,
+                        margin: 6
+                    });
+                } catch (e) {
+                    try {
+                        JsBarcode(svg, codeValue || '123456789012', {
+                            format: 'CODE128',
+                            lineColor: '#000000',
+                            width: 2,
+                            height: 92,
+                            displayValue: false,
+                            margin: 6
+                        });
+                    } catch (e2) {
+                        displayArea.innerHTML = `<div class="text-xs text-red-500">バーコード生成エラー（番号を確認してください）</div>`;
+                    }
+                }
+            }
+        }
+
+        function closeCodeModal() {
+            const modal = document.getElementById('codeModal');
+            const sheet = document.getElementById('codeSheet');
+            sheet.classList.remove('ios-sheet-visible');
+            sheet.classList.add('ios-sheet-hidden');
+            setTimeout(() => {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }, 300);
+        }
+
+        // ==========================================
+        // 3段階ハイブリッド バーコード/QR解析（ZXing + Quagga2 + BarcodeDetector）
+        // ==========================================
+        async function scanBarcodeFromImage(event, side) {
+            const file = event.target.files[0];
+            if (!file) return;
+            const feedback = document.getElementById(side === 'back' ? 'scanFeedbackBack' : 'scanFeedback');
+            feedback.className = 'text-xs font-medium text-blue-600 flex items-center gap-1.5 px-1';
+            feedback.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 画像を解析中（高精度スキャン）...';
+            feedback.classList.remove('hidden');
+
+            try {
+                const img = await loadImageFromFile(file);
+                const result = await hybridDecodeImage(img);
+
+                if (result && result.text) {
+                    const isQr = result.format === 'QR_CODE';
+                    if (side === 'back') {
+                        document.getElementById('newCardSubType').value = isQr ? 'qr' : 'barcode';
+                        document.getElementById('newCardSubValue').value = result.text;
+                    } else {
+                        document.getElementById('newCardDynamic').checked = false;
+                        toggleDynamicFields();
+                        document.getElementById('newCardType').value = isQr ? 'qr' : 'barcode';
+                        document.getElementById('newCardValue').value = result.text;
+                        if (!isQr && result.jsBarcodeFormat) {
+                            document.getElementById('newCardBarcodeFormat').value = result.jsBarcodeFormat;
+                        }
+                    }
+                    feedback.className = 'text-xs font-bold text-green-600 flex items-center gap-1.5 px-1';
+                    feedback.innerHTML = `<i class="fa-solid fa-circle-check"></i> 読み取り成功（${result.format}）：${escapeHtml(result.text)}`;
+                } else {
+                    feedback.className = 'text-xs font-medium text-red-500 flex items-center gap-1.5 px-1';
+                    feedback.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> 認識できませんでした。バーコード部分のみをトリミングするか手動入力してください。';
+                }
+            } catch (err) {
+                feedback.className = 'text-xs font-medium text-red-500 flex items-center gap-1.5 px-1';
+                feedback.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> 解析中にエラーが発生しました。';
+            } finally {
+                event.target.value = '';
+            }
+        }
+
+        function loadImageFromFile(file) {
+            return new Promise((resolve, reject) => {
+                const url = URL.createObjectURL(file);
+                const img = new Image();
+                img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+                img.onerror = (e) => { URL.revokeObjectURL(url); reject(e); };
+                img.src = url;
+            });
+        }
+
+        function createProcessedDataUrl(img, maxWidth, binarize, threshold = 135) {
+            const scale = Math.min(1, maxWidth / Math.max(img.width, img.height));
+            const w = Math.max(1, Math.round(img.width * scale));
+            const h = Math.max(1, Math.round(img.height * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+
+            if (binarize) {
+                const imgData = ctx.getImageData(0, 0, w, h);
+                const d = imgData.data;
+                for (let i = 0; i < d.length; i += 4) {
+                    const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+                    const v = gray > threshold ? 255 : 0;
+                    d[i] = d[i + 1] = d[i + 2] = v;
+                }
+                ctx.putImageData(imgData, 0, 0);
+            }
+            return canvas.toDataURL('image/png');
+        }
+
+        function mapFormatToJsBarcode(fmt) {
+            const f = String(fmt || '').toUpperCase();
+            if (f.includes('EAN_13') || f.includes('EAN-13')) return 'EAN13';
+            if (f.includes('CODABAR')) return 'CODABAR';
+            if (f.includes('CODE_39') || f.includes('CODE39')) return 'CODE39';
+            if (f.includes('ITF')) return 'ITF';
+            return 'CODE128';
+        }
+
+        async function hybridDecodeImage(img) {
+            const variants = [
+                createProcessedDataUrl(img, 1400, false),
+                createProcessedDataUrl(img, 1400, true, 128),
+                createProcessedDataUrl(img, 1000, true, 95),
+                createProcessedDataUrl(img, 1000, true, 165)
+            ];
+
+            // 1. ZXing（全規格 TRY_HARDER）
+            if (window.ZXing && ZXing.BrowserMultiFormatReader) {
+                const hints = new Map();
+                hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+                hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [
+                    ZXing.BarcodeFormat.QR_CODE,
+                    ZXing.BarcodeFormat.CODE_128,
+                    ZXing.BarcodeFormat.EAN_13,
+                    ZXing.BarcodeFormat.CODABAR,
+                    ZXing.BarcodeFormat.CODE_39,
+                    ZXing.BarcodeFormat.ITF
+                ]);
+                const reader = new ZXing.BrowserMultiFormatReader(hints);
+                for (const dataUrl of variants) {
+                    try {
+                        const res = await reader.decodeFromImageUrl(dataUrl);
+                        if (res && res.getText()) {
+                            const fmtName = ZXing.BarcodeFormat[res.getBarcodeFormat()] || 'CODE_128';
+                            return { text: res.getText(), format: fmtName, jsBarcodeFormat: mapFormatToJsBarcode(fmtName) };
+                        }
+                    } catch (e) {}
+                }
+            }
+
+            // 2. Quagga2（1次元バーコード特化）
+            if (window.Quagga) {
+                const readers = ['codabar_reader', 'code_128_reader', 'ean_reader', 'code_39_reader', 'i2of5_reader'];
+                for (const dataUrl of variants) {
+                    const qRes = await new Promise(resolve => {
+                        Quagga.decodeSingle({
+                            src: dataUrl,
+                            numOfWorkers: 0,
+                            inputStream: { size: 1200 },
+                            decoder: { readers }
+                        }, res => {
+                            if (res && res.codeResult && res.codeResult.code) {
+                                const fmt = (res.codeResult.format || 'CODE_128').toUpperCase();
+                                resolve({ text: res.codeResult.code, format: fmt, jsBarcodeFormat: mapFormatToJsBarcode(fmt) });
+                            } else {
+                                resolve(null);
+                            }
+                        });
+                    });
+                    if (qRes) return qRes;
+                }
+            }
+
+            // 3. ブラウザ標準 BarcodeDetector（対応端末用）
+            if ('BarcodeDetector' in window) {
+                try {
+                    const detector = new BarcodeDetector();
+                    const codes = await detector.detect(img);
+                    if (codes && codes.length > 0 && codes[0].rawValue) {
+                        const fmt = (codes[0].format || 'CODE_128').toUpperCase();
+                        return { text: codes[0].rawValue, format: fmt, jsBarcodeFormat: mapFormatToJsBarcode(fmt) };
+                    }
+                } catch (e) {}
+            }
+
+            return null;
+        }
+
+        // ==========================================
+        // 新規追加・編集フォーム＆プリセット・ショートカット生成
+        // ==========================================
+        function renderSchemePresets(category) {
+            document.querySelectorAll('#presetCategoryTabs button').forEach(btn => {
+                if (btn.dataset.cat === category) {
+                    btn.className = 'px-2 py-0.5 rounded-md bg-blue-600 text-white';
+                } else {
+                    btn.className = 'px-2 py-0.5 rounded-md bg-gray-500/15 text-gray-500';
+                }
+            });
+            const list = APP_PRESETS[category] || [];
+            const container = document.getElementById('schemePresetList');
+            container.innerHTML = list.map(item => `
+                <button type="button" onclick='applySchemePreset(${JSON.stringify(item)})' class="px-2.5 py-1.5 rounded-lg bg-gray-500/15 active:bg-blue-500/20 text-[11px] font-medium flex items-center gap-1 transition">
+                    <span class="w-2 h-2 rounded-full shrink-0" style="background-color:${item.color}"></span>
+                    <span>${escapeHtml(item.name)}</span>
+                    ${item.isShortcut ? `<span class="text-[9px] text-blue-500 font-bold">⚡SC</span>` : ''}
+                </button>
+            `).join('');
+        }
+
+        function applySchemePreset(item) {
+            document.getElementById('newCardScheme').value = item.scheme;
+            document.getElementById('newCardName').value = item.name;
+            if (item.color) selectColor(item.color);
+            if (item.icon) selectPresetIcon(item.icon);
+            if (item.isShortcut) {
+                document.getElementById('shortcutNameInput').value = item.name;
+                document.getElementById('newCardMemo').value = `※iOSショートカット「${item.name}」を作成すると起動できます`;
+                showToast(`ショートカット経由のURLをセットしました`);
+            } else {
+                showToast(`${item.name}のURLスキームをセットしました`);
+            }
+        }
+
+        function generateShortcutScheme() {
+            const input = document.getElementById('shortcutNameInput');
+            const shortcutName = (input.value || '').trim();
+            if (!shortcutName) {
+                showToast('ショートカット名を入力してください');
+                input.focus();
+                return;
+            }
+            const generatedUrl = `shortcuts://run-shortcut?name=${encodeURIComponent(shortcutName)}`;
+            document.getElementById('newCardScheme').value = generatedUrl;
+            const nameInput = document.getElementById('newCardName');
+            if (!nameInput.value.trim()) nameInput.value = shortcutName;
+            showToast('ショートカット起動URLを生成しました');
+        }
+
+        function testExternalScheme() {
+            const scheme = (document.getElementById('newCardScheme').value || '').trim();
+            if (!scheme) {
+                showToast('テストするURLスキームを入力してください');
+                return;
+            }
+            window.location.href = scheme;
+        }
+
+        function updateIconPreview() {
+            const box = document.getElementById('iconPreviewBox');
+            box.style.backgroundColor = selectedNewColor;
+            if (selectedCustomIconUrl) {
+                box.innerHTML = `<img src="${selectedCustomIconUrl}" alt="" class="w-full h-full object-cover">`;
+            } else {
+                box.innerHTML = `<i class="fa-solid ${selectedIconClass}"></i>`;
+            }
+        }
+
+        function selectPresetIcon(iconClass) {
+            selectedIconClass = iconClass;
+            selectedCustomIconUrl = '';
+            updateIconPreview();
+        }
+
+        // カスタム画像を160x160に軽量リサイズして保存（localStorage容量節約）
+        function handleIconImageUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            loadImageFromFile(file).then(img => {
+                const canvas = document.createElement('canvas');
+                const size = 160;
+                canvas.width = size;
+                canvas.height = size;
+                const ctx = canvas.getContext('2d');
+                const minSide = Math.min(img.width, img.height);
+                const sx = (img.width - minSide) / 2;
+                const sy = (img.height - minSide) / 2;
+                ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+                selectedCustomIconUrl = canvas.toDataURL('image/jpeg', 0.82);
+                updateIconPreview();
+            });
+            event.target.value = '';
+        }
+
+        function toggleAppStoreSearch() {
+            const box = document.getElementById('appStoreSearchBox');
+            box.classList.toggle('hidden');
+            if (!box.classList.contains('hidden')) {
+                const nameVal = document.getElementById('newCardName').value.trim();
+                const qInput = document.getElementById('appStoreQuery');
+                if (nameVal && !qInput.value.trim()) qInput.value = nameVal;
+                qInput.focus();
+            }
+        }
+
+        function searchAppStoreIcons() {
+            const query = document.getElementById('appStoreQuery').value.trim();
+            const resultsDiv = document.getElementById('appStoreResults');
+            if (!query) return;
+
+            resultsDiv.innerHTML = `<span class="text-[11px] text-indigo-500 font-medium px-1"><i class="fa-solid fa-spinner fa-spin mr-1"></i>検索中...</span>`;
+            const cbName = 'itunesCb_' + Date.now();
+            const script = document.createElement('script');
+            window[cbName] = function(data) {
+                delete window[cbName];
+                if (script.parentNode) script.parentNode.removeChild(script);
+                if (!data || !data.results || data.results.length === 0) {
+                    resultsDiv.innerHTML = `<span class="text-[11px] text-gray-400 px-1">見つかりませんでした</span>`;
+                    return;
+                }
+                resultsDiv.innerHTML = data.results.map(app => {
+                    const iconUrl = (app.artworkUrl100 || app.artworkUrl60 || '').replace('http://', 'https://');
+                    const safeName = (app.trackName || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+                    return `
+                        <button type="button" onclick="selectAppStoreIcon('${iconUrl}', '${safeName}')" class="flex flex-col items-center w-14 shrink-0 text-center">
+                            <img src="${iconUrl}" alt="" class="w-11 h-11 rounded-xl shadow-xs border border-gray-200/60 object-cover">
+                            <span class="text-[9px] text-gray-500 truncate w-full mt-1">${escapeHtml(app.trackName)}</span>
+                        </button>
+                    `;
+                }).join('');
+            };
+            script.onerror = () => {
+                delete window[cbName];
+                if (script.parentNode) script.parentNode.removeChild(script);
+                resultsDiv.innerHTML = `<span class="text-[11px] text-red-400 px-1">通信エラー</span>`;
+            };
+            script.src = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&country=jp&entity=software&limit=8&callback=${cbName}`;
+            document.body.appendChild(script);
+        }
+
+        function selectAppStoreIcon(iconUrl, appName) {
+            selectedCustomIconUrl = iconUrl;
+            updateIconPreview();
+            const nameInput = document.getElementById('newCardName');
+            if (!nameInput.value.trim()) nameInput.value = appName;
+        }
+
+        function selectColor(hex) {
+            selectedNewColor = hex;
+            document.querySelectorAll('#colorPicker button').forEach(btn => {
+                btn.classList.remove('ring-blue-500');
+                btn.classList.add('ring-transparent');
+                if (btn.dataset.color === hex) {
+                    btn.classList.remove('ring-transparent');
+                    btn.classList.add('ring-blue-500');
+                }
+            });
+            updateIconPreview();
+        }
+
+        function toggleDynamicFields() {
+            const isDynamic = document.getElementById('newCardDynamic').checked;
+            document.getElementById('staticCodeFields').classList.toggle('hidden', isDynamic);
+            document.getElementById('dynamicAppFields').classList.toggle('hidden', !isDynamic);
+        }
+
+        function toggleSubCodeFields() {
+            const hasSub = document.getElementById('newCardHasSubCode').checked;
+            document.getElementById('subCodeInputWrap').classList.toggle('hidden', !hasSub);
+        }
+
+        function openAddModal() {
+            if (isEditMode) exitEditMode();
+            editingCardId = null;
+            document.getElementById('formModalTitle').textContent = 'カードの追加';
+            document.getElementById('deleteCardSection').classList.add('hidden');
+            document.getElementById('scanFeedback').classList.add('hidden');
+            document.getElementById('scanFeedbackBack').classList.add('hidden');
+            document.getElementById('appStoreSearchBox').classList.add('hidden');
+            document.getElementById('newCardName').value = '';
+            document.getElementById('newCardValue').value = '';
+            document.getElementById('newCardSubValue').value = '';
+            document.getElementById('newCardMemo').value = '';
+            document.getElementById('newCardScheme').value = '';
+            document.getElementById('shortcutNameInput').value = '';
+            document.getElementById('newCardType').value = 'barcode';
+            document.getElementById('newCardBarcodeFormat').value = 'CODE128';
+            document.getElementById('newCardSubType').value = 'qr';
+            document.getElementById('newCardHasSubCode').checked = false;
+            document.getElementById('newCardDynamic').checked = false;
+            document.getElementById('newCardInDock').checked = false;
+            selectFormCategory(state.settings.currentPageId);
+            selectedIconClass = 'fa-barcode';
+            selectedCustomIconUrl = '';
+            selectColor('#1565C0');
+            toggleDynamicFields();
+            toggleSubCodeFields();
+
+            const modal = document.getElementById('addModal');
+            const sheet = document.getElementById('addSheet');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            setTimeout(() => {
+                sheet.classList.remove('ios-sheet-hidden');
+                sheet.classList.add('ios-sheet-visible');
+            }, 10);
+        }
+
+        function openEditModal(id) {
+            const card = state.cards.find(c => c.id === id);
+            if (!card) return;
+            editingCardId = id;
+            document.getElementById('formModalTitle').textContent = '会員証の編集';
+            document.getElementById('deleteCardSection').classList.remove('hidden');
+            document.getElementById('scanFeedback').classList.add('hidden');
+            document.getElementById('scanFeedbackBack').classList.add('hidden');
+            document.getElementById('appStoreSearchBox').classList.add('hidden');
+            document.getElementById('newCardName').value = card.name;
+            document.getElementById('newCardValue').value = card.codeValue || '';
+            document.getElementById('newCardSubValue').value = card.subCodeValue || '';
+            document.getElementById('newCardMemo').value = card.memo || '';
+            document.getElementById('newCardScheme').value = card.urlScheme || '';
+            document.getElementById('shortcutNameInput').value = '';
+            document.getElementById('newCardType').value = card.codeType || 'barcode';
+            document.getElementById('newCardBarcodeFormat').value = card.barcodeFormat || 'CODE128';
+            document.getElementById('newCardSubType').value = card.subCodeType || 'qr';
+            document.getElementById('newCardHasSubCode').checked = !!card.hasSubCode;
+            document.getElementById('newCardDynamic').checked = !!card.isDynamic;
+            document.getElementById('newCardInDock').checked = !!card.inDock;
+            selectFormCategory(card.pageId || state.pages[0].id);
+            selectedIconClass = card.iconClass || 'fa-barcode';
+            selectedCustomIconUrl = card.customIconUrl || '';
+            selectColor(card.colorHex || '#1565C0');
+            toggleDynamicFields();
+            toggleSubCodeFields();
+
+            const modal = document.getElementById('addModal');
+            const sheet = document.getElementById('addSheet');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            setTimeout(() => {
+                sheet.classList.remove('ios-sheet-hidden');
+                sheet.classList.add('ios-sheet-visible');
+            }, 10);
+        }
+
+        function closeAddModal() {
+            const modal = document.getElementById('addModal');
+            const sheet = document.getElementById('addSheet');
+            sheet.classList.remove('ios-sheet-visible');
+            sheet.classList.add('ios-sheet-hidden');
+            setTimeout(() => {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }, 300);
+        }
+
+        function saveCardForm() {
+            const name = document.getElementById('newCardName').value.trim() || '名称未設定カード';
+            const isDynamic = document.getElementById('newCardDynamic').checked;
+            const codeType = document.getElementById('newCardType').value;
+            const barcodeFormat = document.getElementById('newCardBarcodeFormat').value;
+            const codeValue = document.getElementById('newCardValue').value.trim();
+            const hasSubCode = document.getElementById('newCardHasSubCode').checked;
+            const subCodeType = document.getElementById('newCardSubType').value;
+            const subCodeValue = document.getElementById('newCardSubValue').value.trim();
+            const memo = document.getElementById('newCardMemo').value.trim();
+            const urlScheme = document.getElementById('newCardScheme').value.trim();
+            const inDock = document.getElementById('newCardInDock').checked;
+
+            document.getElementById('searchInput').value = '';
+
+            const cardData = {
+                pageId: selectedFormPageId,
+                name,
+                codeValue,
+                codeType,
+                barcodeFormat,
+                hasSubCode,
+                subCodeValue,
+                subCodeType,
+                memo,
+                isDynamic,
+                urlScheme,
+                colorHex: selectedNewColor,
+                inDock,
+                iconClass: selectedIconClass,
+                customIconUrl: selectedCustomIconUrl
+            };
+
+            if (editingCardId !== null) {
+                const idx = state.cards.findIndex(c => c.id === editingCardId);
+                if (idx !== -1) state.cards[idx] = { ...state.cards[idx], ...cardData };
+            } else {
+                state.cards.unshift({ id: Date.now(), ...cardData });
+            }
+
+            state.settings.currentPageId = selectedFormPageId;
+            saveState();
+            renderCategoryTabs();
+            renderCards();
+            renderDock();
+            closeAddModal();
+            showToast('保存しました');
+        }
+
+        function deleteEditingCard() {
+            if (editingCardId === null) return;
+            state.cards = state.cards.filter(c => c.id !== editingCardId);
+            editingCardId = null;
+            saveState();
+            renderCards();
+            renderDock();
+            closeAddModal();
+            showToast('削除しました');
+        }
+
+        // ==========================================
+        // 設定モーダル・ダークモード・プリセット一括追加・バックアップ
+        // ==========================================
+        function openSettingsModal() {
+            if (isEditMode) exitEditMode();
+            renderSettingsPagesList();
+            document.getElementById('settingsShowDock').checked = state.settings.showDock;
+            document.getElementById('settingsKeepDockOnModal').checked = state.settings.keepDockOnModal;
+            document.getElementById('settingsHideDockFromList').checked = state.settings.hideDockFromList;
+            document.getElementById('settingsShowTileLabel').checked = state.settings.showTileLabel;
+            document.getElementById('settingsDarkToggle').checked = state.settings.isDarkMode;
+            document.getElementById('settingsConfirmExternalApp').checked = state.settings.confirmExternalApp;
+
+            const modal = document.getElementById('settingsModal');
+            const sheet = document.getElementById('settingsSheet');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            setTimeout(() => {
+                sheet.classList.remove('ios-sheet-hidden');
+                sheet.classList.add('ios-sheet-visible');
+            }, 10);
+        }
+
+        function closeSettingsModal() {
+            const modal = document.getElementById('settingsModal');
+            const sheet = document.getElementById('settingsSheet');
+            sheet.classList.remove('ios-sheet-visible');
+            sheet.classList.add('ios-sheet-hidden');
+            setTimeout(() => {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }, 300);
+        }
+
+        // 既存データを消さずに、主要18アプリと対応3ページをまとめて追加
+        function mergeDefaultPresetApps() {
+            const requiredPages = [
+                { id: 'page_point', name: '主要ポイント', cols: 3 },
+                { id: 'page_conv', name: 'コンビニ', cols: 3 },
+                { id: 'page_store', name: '店舗会員証', cols: 3 }
+            ];
+            requiredPages.forEach(rp => {
+                if (!state.pages.some(p => p.id === rp.id)) {
+                    state.pages.push(rp);
+                }
+            });
+
+            const defaults = buildDefaultCards();
+            let addedCount = 0;
+            defaults.forEach((d, idx) => {
+                const exists = state.cards.some(c => c.name === d.name);
+                if (!exists) {
+                    state.cards.push({ ...d, id: Date.now() + idx, inDock: false });
+                    addedCount++;
+                }
+            });
+
+            saveState();
+            renderSettingsPagesList();
+            renderCategoryTabs();
+            renderCards();
+            renderDock();
+            showToast(addedCount > 0 ? `${addedCount}件の主要アプリを追加しました` : '主要18アプリはすべて登録済みです');
+        }
+
+        function toggleDarkMode() {
+            state.settings.isDarkMode = !state.settings.isDarkMode;
+            saveState();
+            applyThemeUI();
+            renderCategoryTabs();
+            renderCards();
+            renderDock();
+            renderSettingsPagesList();
+        }
+
+        function applyThemeUI() {
+            const isDark = state.settings.isDarkMode;
+            const body = document.getElementById('appBody');
+            const header = document.getElementById('navHeader');
+            const title = document.getElementById('appMainTitle');
+            const search = document.getElementById('searchInput');
+            const seg = document.getElementById('categorySegmentWrap');
+            const dockBar = document.getElementById('dockBar');
+            const themeMeta = document.getElementById('themeColorMeta');
+
+            body.style.backgroundColor = isDark ? '#000000' : '#F2F2F7';
+            header.style.backgroundColor = isDark ? '#000000' : '#F2F2F7';
+            themeMeta.content = isDark ? '#000000' : '#F2F2F7';
+            title.className = isDark ? 'text-2xl font-bold tracking-tight text-white transition-colors' : 'text-2xl font-bold tracking-tight text-gray-900 transition-colors';
+            search.className = isDark
+                ? 'w-full bg-[#1C1C1E] text-sm text-white placeholder-gray-400 rounded-xl pl-9 pr-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 transition'
+                : 'w-full bg-gray-200/80 text-sm text-gray-900 placeholder-gray-500 rounded-xl pl-9 pr-3 py-2 focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-500 transition';
+            seg.className = isDark
+                ? 'bg-[#1C1C1E] p-0.5 rounded-xl flex items-center gap-0.5 text-xs font-semibold overflow-x-auto no-scrollbar transition-colors'
+                : 'bg-gray-200/90 p-0.5 rounded-xl flex items-center gap-0.5 text-xs font-semibold overflow-x-auto no-scrollbar transition-colors';
+            dockBar.className = isDark
+                ? 'bg-[#1C1C1E]/85 backdrop-blur-md border border-gray-800 rounded-[28px] p-2 shadow-lg flex items-center justify-around gap-1.5 transition-all'
+                : 'bg-white/85 backdrop-blur-md border border-gray-200/80 rounded-[28px] p-2 shadow-lg flex items-center justify-around gap-1.5 transition-all';
+
+            ['addSheet', 'settingsSheet', 'codeSheet'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.style.backgroundColor = isDark ? (id === 'codeSheet' ? '#1C1C1E' : '#000000') : '#F2F2F7';
+            });
+            ['addSheetHeader', 'settingsSheetHeader'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) {
+                    el.style.backgroundColor = isDark ? '#1C1C1E' : '#FFFFFF';
+                    el.style.borderColor = isDark ? '#2C2C2E' : '#E5E7EB';
+                }
+            });
+            ['formModalTitle', 'settingsModalTitle', 'modalCardName', 'extAppTitle'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) {
+                    el.classList.toggle('text-white', isDark);
+                    el.classList.toggle('text-gray-900', !isDark);
+                }
+            });
+            const extBox = document.getElementById('extAppBox');
+            if (extBox) extBox.style.backgroundColor = isDark ? '#1C1C1E' : '#FFFFFF';
+
+            document.querySelectorAll('.form-card-box').forEach(el => {
+                el.classList.toggle('bg-[#1C1C1E]', isDark);
+                el.classList.toggle('bg-white', !isDark);
+            });
+            document.querySelectorAll('.form-label').forEach(el => {
+                el.classList.toggle('text-white', isDark);
+                el.classList.toggle('text-gray-900', !isDark);
+            });
+            document.querySelectorAll('.form-input').forEach(el => {
+                el.classList.toggle('text-white', isDark);
+                el.classList.toggle('text-gray-900', !isDark);
+            });
+        }
+
+        function exportBackupJson() {
+            const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `my_wallet_backup_${new Date().toISOString().slice(0, 10)}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast('バックアップを書き出しました');
+        }
+
+        function importBackupJson(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const parsed = JSON.parse(e.target.result);
+                    if (parsed && Array.isArray(parsed.pages) && Array.isArray(parsed.cards)) {
+                        state = parsed;
+                        saveState();
+                        applyThemeUI();
+                        setViewMode(state.settings.viewMode || 'tile', false);
+                        renderCategoryTabs();
+                        renderCards();
+                        renderDock();
+                        renderSettingsPagesList();
+                        showToast('バックアップから復元しました');
+                    } else {
+                        showToast('ファイル形式が正しくありません');
+                    }
+                } catch (err) {
+                    showToast('読み込みに失敗しました');
+                }
+            };
+            reader.readAsText(file);
+            event.target.value = '';
+        }
+
+        function escapeHtml(str) {
+            return String(str || '').replace(/[&<>"']/g, m => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            })[m]);
+        }
+    </script>
+</body>
+</html>
